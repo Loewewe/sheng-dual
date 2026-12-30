@@ -190,6 +190,9 @@ jobs:
           path: uefi-sheng
           submodules: false
 
+      - name: dual-root ShengUfs patch (prefer unixnu)
+        run: python3 device/scripts/dual-root-patch.py
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
