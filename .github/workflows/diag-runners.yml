@@ -1,7 +1,16 @@
 name: diag-runners
 on: workflow_dispatch
 jobs:
-  mac15intel:
-    runs-on: macos-15-intel
+  mac26intel:
+    runs-on: macos-26-intel
     steps:
-      - run: sw_vers; uname -m; ls /Applications | grep -i xcode || true; xcodebuild -version || true
+      - run: |
+          sw_vers; uname -m; xcodebuild -version || true
+          ls -d /usr/local/opt/llvm* /usr/local/Cellar/llvm* 2>&1 || true
+          for d in /usr/local/opt/llvm*; do
+            echo "== $d"
+            ls "$d/bin" 2>/dev/null | grep -E '^(clang|llvm-lib|llvm-rc|llvm-nm|llvm-objcopy|lld-link|lld)$' || true
+          done
+          command -v clang || true
+          command -v llvm-objcopy || true
+          command -v lld-link || true
