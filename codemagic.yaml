@@ -14,3 +14,4 @@ workflows:
     artifacts:
       - artifacts/boot-12gb.img
       - artifacts/package.manifest.json
+      - artifacts/payload.img
