@@ -19,7 +19,7 @@ PIN_UEFI=f8cd5789f33614fabee0901fbb512b050efbaa58
 DEVICE_COMMIT="$(git rev-parse HEAD)"
 
 echo "== brew install"
-brew install python ninja cmake pkgconf dtc mtools bison glslang unifdef zstd openssl@3 llvm rustup
+brew install python ninja cmake pkgconf dtc mtools bison glslang unifdef zstd openssl@3 llvm lld rustup
 
 PY_PREFIX="$(brew --prefix python)"
 export PATH="$PY_PREFIX/libexec/bin:$PY_PREFIX/bin:$PATH"
@@ -85,7 +85,7 @@ ls -d /Applications/Xcode*.app
 echo "== LLVM/toolchain"
 LLVM_PREFIX=""
 for cand in /opt/homebrew/opt/llvm /opt/homebrew/opt/llvm@22 /opt/homebrew/opt/llvm@21 /opt/homebrew/opt/llvm@20 /opt/homebrew/opt/llvm@18; do
-  if [ -x "$cand/bin/clang" ] && [ -x "$cand/bin/llvm-lib" ] && [ -x "$cand/bin/llvm-rc" ] && [ -x "$cand/bin/llvm-nm" ] && [ -x "$cand/bin/llvm-objcopy" ] && [ -x "$cand/bin/lld-link" ]; then
+  if [ -x "$cand/bin/clang" ] && [ -x "$cand/bin/llvm-lib" ] && [ -x "$cand/bin/llvm-rc" ] && [ -x "$cand/bin/llvm-nm" ] && [ -x "$cand/bin/llvm-objcopy" ]; then
     LLVM_PREFIX="$cand"
     break
   fi
@@ -93,7 +93,18 @@ done
 [ -n "$LLVM_PREFIX" ] || { echo "No usable LLVM toolchain found" >&2; exit 1; }
 echo "Using LLVM toolchain: $LLVM_PREFIX"
 ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm 2>/dev/null || sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
-LLD_PREFIX="$LLVM_PREFIX"
+LLD_LINK=""
+for d in "$LLVM_PREFIX" /opt/homebrew/opt/lld /opt/homebrew/opt/lld@22 /opt/homebrew/opt/lld@20; do
+  if [ -x "$d/bin/lld-link" ]; then LLD_LINK="$d/bin/lld-link"; break; fi
+done
+if [ -z "$LLD_LINK" ]; then
+  brew install lld || true
+  for d in "$(brew --prefix lld 2>/dev/null || true)" /opt/homebrew/opt/lld; do
+    if [ -n "$d" ] && [ -x "$d/bin/lld-link" ]; then LLD_LINK="$d/bin/lld-link"; break; fi
+  done
+fi
+[ -n "$LLD_LINK" ] || { echo "No usable lld-link found" >&2; exit 1; }
+echo "Using lld-link: $LLD_LINK"
 BISON_PREFIX="$(brew --prefix bison)"
 export PATH="$BISON_PREFIX/bin:$PATH"
 
@@ -102,7 +113,7 @@ mkdir -p "$TOOLCHAIN_DIR"
 for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
   ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
 done
-ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+ln -sf "$LLD_LINK" "$TOOLCHAIN_DIR/lld-link"
 
 export CLANG_BIN="$TOOLCHAIN_DIR/"
 export NATIVE_METAL_DIR="$ROOT/NativeMetal"
