@@ -47,10 +47,14 @@ python3 device/scripts/dual-root-patch.py
 
 echo "== select Xcode"
 XCODE_DEV=""
-if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+if [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR" ]; then
+  XCODE_DEV="$DEVELOPER_DIR"
+elif [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
   XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+elif [ -d "/Applications/Xcode-26.6.app/Contents/Developer" ]; then
+  XCODE_DEV="/Applications/Xcode-26.6.app/Contents/Developer"
 else
-  LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+  LATEST_26=$(ls -d /Applications/Xcode[_-]26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
   if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
     XCODE_DEV="$LATEST_26/Contents/Developer"
   elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then

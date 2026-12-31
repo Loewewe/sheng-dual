@@ -1,0 +1,18 @@
+workflows:
+  sheng-macos-lab:
+    name: sheng macOS lab (M2, Xcode 26.6)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: 26.6
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+    scripts:
+      - name: Build macOS images and root storage
+        script: bash scripts/cirrus-macos-lab.sh
+    artifacts:
+      - artifacts/*.img
+      - artifacts/*.macho
+      - artifacts/*.json
+      - artifacts/*.zst
+      - artifacts/*.dbr
