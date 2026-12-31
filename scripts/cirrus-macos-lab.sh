@@ -52,6 +52,9 @@ clone_pin() {
 echo "== checkout sources"
 clone_pin device https://github.com/Loewewe/sheng-dual.git "$DEVICE_COMMIT"
 git -C device submodule update --init --recursive --depth 1 2>/dev/null || git -C device submodule update --init --recursive
+if [ ! -d device/drivers/Ath12kWifi/deps/linux ]; then
+  git clone -q --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git device/drivers/Ath12kWifi/deps/linux
+fi
 clone_pin UniXNU https://github.com/UniXNU/UniXNU.git "$PIN_UNIXNU"
 git -C UniXNU submodule update --init --recursive --depth 1 2>/dev/null || git -C UniXNU submodule update --init --recursive
 clone_pin NativeMetal https://github.com/UniXNU/NativeMetal.git "$PIN_NATIVEMETAL"
