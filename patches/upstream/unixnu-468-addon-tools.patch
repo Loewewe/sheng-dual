@@ -1,0 +1,110 @@
+diff --git a/scripts/build-boot-runtime.py b/scripts/build-boot-runtime.py
+index 159297b77..ffed63e7b 100644
+--- a/scripts/build-boot-runtime.py
++++ b/scripts/build-boot-runtime.py
+@@ -513,6 +513,38 @@ def build_power_bridge_runtime(addon, work, out, target='macos27', pagesize=None
+     return staged, report
+ 
+ 
++def stage_addon_tools(request, addon, work, out):
++    """Stage device-provided runtime addon directories through generic device tools."""
++    for index, tool in enumerate(request.get('addon_tools', [])):
++        if addon is None:
++            raise ValueError(f'addon tool {tool} requires a runtime addon')
++        stem = f'{index}-{Path(tool).stem}'
++        stage = work / ('addon-' + stem)
++        stage.mkdir()
++        run(sys.executable, Path(request['device']) / tool, stage)
++        report_path = stage / 'report.json'
++        if not report_path.is_file():
++            raise ValueError(f'{tool}: missing report.json')
++        addon_report = json.loads(report_path.read_text())
++        directories = addon_report.get('directories')
++        if not isinstance(directories, dict) or not directories:
++            raise ValueError(f'{tool}: report.json needs a non-empty directories map')
++        addon_dirs = []
++        for prefix, relative in directories.items():
++            if (not isinstance(prefix, str) or not isinstance(relative, str) or not prefix or not relative or
++                    Path(prefix).is_absolute() or '..' in Path(prefix).parts or
++                    Path(relative).is_absolute() or '..' in Path(relative).parts or
++                    not (stage / relative).is_dir()):
++                raise ValueError(f'invalid addon directory from {tool}')
++            addon_dirs += [prefix, stage / relative]
++        candidate = work / ('addon-' + stem + '-addon.bin')
++        script('addon-add-dir.py', addon, candidate, *addon_dirs)
++        addon = out / ('addon-' + stem + '-addon.bin')
++        candidate.replace(addon)
++        (out / ('addon-' + stem + '.json')).write_bytes(report_path.read_bytes())
++    return addon
++
++
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument('--request', type=Path, required=True)
+@@ -691,6 +723,7 @@ def main():
+             addon = out / ('firmware-' + stem + '-addon.bin')
+             candidate.replace(addon)
+             (out / ('firmware-' + stem + '.json')).write_bytes((stage / 'report.json').read_bytes())
++        addon = stage_addon_tools(request, addon, work, out)
+         appsync_report = None
+         if request.get('appsync'):
+             if (request.get('target'), request.get('build')) != ('ios27', '24A446'):
+diff --git a/scripts/test-runtime-inputs.py b/scripts/test-runtime-inputs.py
+index 21da1e4b4..3a5b4ba49 100644
+--- a/scripts/test-runtime-inputs.py
++++ b/scripts/test-runtime-inputs.py
+@@ -86,6 +86,27 @@ def test_missing_cache_requires_first_install(self):
+                 with self.assertRaisesRegex(Error, 'FIRST installation'):
+                     runtime.prepare(ctx, kernel_build=True)
+ 
++    def test_addon_tools_rebuilds_explicit_inputs_without_changing_seed(self):
++        with tempfile.TemporaryDirectory() as td:
++            ctx = self.context(Path(td))
++            ctx.logs = ctx.work / 'logs'
++            ctx.logs.mkdir()
++            ctx.board['payload']['runtime']['addon_tools'] = ['scripts/build-display-override.py']
++            ctx.board['payload']['runtime']['apple_auth_compat'] = False
++            original = Path(ctx.args.data_ramdisk).read_bytes()
++            captured = {}
++            def build(command, **kwargs):
++                request = json.loads(Path(command[-1]).read_text())
++                captured.update(request)
++                result = {key: request[key] for key in ('data_ramdisk', 'gpu_addon', 'trust_cache')}
++                (Path(request['output']) / 'generated.json').write_text(json.dumps(result))
++            with patch.object(runtime, 'Ipsw') as ipsw, patch.object(runtime, 'run', side_effect=build):
++                runtime.prepare(ctx, kernel_build=True)
++            self.assertEqual(captured['addon_tools'], ['scripts/build-display-override.py'])
++            ipsw.return_value.disk_image.assert_not_called()
++            self.assertFalse(captured['init_data'])
++            self.assertEqual(Path(ctx.args.data_ramdisk).read_bytes(), original)
++
+     def test_appsync_rebuilds_explicit_inputs_without_changing_seed(self):
+         with tempfile.TemporaryDirectory() as td:
+             ctx = self.context(Path(td))
+diff --git a/scripts/unixnu/kernel.py b/scripts/unixnu/kernel.py
+index 43e7a3dc4..499221ba5 100644
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -226,7 +226,8 @@ def preflight(ctx):
+     runtime = ctx.board.get('payload', {}).get('runtime', {})
+     commands += [shlex.split(runtime[name]) for name in
+                  ('tool', 'data_seed_tool', 'audio_tool', 'wifi_tool', 'bluetooth_tool') if runtime.get(name)]
+-    commands += [shlex.split(command) for command in runtime.get('firmware_tools', [])]
++    commands += [shlex.split(command) for command in
++                 (*runtime.get('firmware_tools', []), *runtime.get('addon_tools', []))]
+     for parts in commands:
+         raw = parts[0]
+         if raw.startswith('device:'):
+diff --git a/scripts/unixnu/runtime.py b/scripts/unixnu/runtime.py
+index 982d02f0c..74c3a21ec 100644
+--- a/scripts/unixnu/runtime.py
++++ b/scripts/unixnu/runtime.py
+@@ -149,7 +149,7 @@ def prepare(ctx, kernel_build=False):
+             raise Error('QcaBluetooth source missing; run unixnu fetch')
+         request['bluetooth_component'] = str(bluetooth.path.resolve())
+     if (not seed.is_file() or not trust or (want_addon and not addon) or spec.get('wifi_tool') or spec.get('bluetooth_tool') or spec.get('appsync') or
+-            spec.get('firmware_tools') or spec.get('fingerprint') or want_apple_auth):
++            spec.get('firmware_tools') or spec.get('addon_tools') or spec.get('fingerprint') or want_apple_auth):
+         source = Ipsw(ctx)
+         if not seed.is_file() or (want_addon and not addon) or spec.get('wifi_launchd_cache') or spec.get('bluetooth_tool') or spec.get('appsync') or want_apple_auth:
+             request['os_image'] = str(source.disk_image('OS'))

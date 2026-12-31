@@ -60,6 +60,13 @@ git -C UniXNU submodule update --init --recursive --depth 1 2>/dev/null || git -
 clone_pin NativeMetal https://github.com/UniXNU/NativeMetal.git "$PIN_NATIVEMETAL"
 clone_pin uefi-sheng https://github.com/UniXNU/uefi-sheng.git "$PIN_UEFI"
 
+echo "== UniXNU addon_tools hook and combined GopFramebuffer display branch"
+git -C UniXNU apply "$ROOT/patches/upstream/unixnu-468-addon-tools.patch"
+GOP_DIR="$ROOT/UniXNU/drivers/GopFramebuffer"
+git -C "$GOP_DIR" fetch -q --depth 1 https://github.com/Loewewe/GopFramebuffer.git sheng-display-34-35-37
+git -C "$GOP_DIR" diff HEAD FETCH_HEAD -- NativeLegacyDisplay.cpp | git -C "$GOP_DIR" apply
+echo "5f566cb38a0a29f308ab23d3a7478292d7561569b0df6f4d398af42193655897  $GOP_DIR/NativeLegacyDisplay.cpp" | shasum -a 256 -c -
+
 echo "== dual-root patch"
 python3 device/scripts/dual-root-patch.py
 
