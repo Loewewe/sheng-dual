@@ -288,6 +288,8 @@ jobs:
       - name: Build images
         id: build-images
         working-directory: device
+        env:
+          XNU_EXTRA_CFLAGS: -Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -D__ARM_ARCH_8_2__=1
         run: |
           scripts/package.sh \
             --os macos-27 \
