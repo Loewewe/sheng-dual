@@ -153,6 +153,14 @@ export UNIXNU_UNIQUE_CHIP_ID=7b4e2c19
 export UNIXNU_LAB_PASSWORD=password
 export XNU_EXTRA_CFLAGS="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -D__ARM_ARCH_8_2__=1"
 
+echo "== restore initialized Data seed"
+WORK_DIR="$ROOT/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
+mkdir -p "$WORK_DIR/runtime"
+if [ ! -f "$WORK_DIR/runtime/data.dbr" ]; then
+  curl -fsSL "https://github.com/Loewewe/sheng-dual/releases/download/macos-data-seed-v1/data.dbr" -o "$WORK_DIR/runtime/data.dbr"
+fi
+echo "32cc8a1f8bfd5195e89421a5be9b5db1a58608e1da22aee2de6e1aad520209ab  $WORK_DIR/runtime/data.dbr" | shasum -a 256 -c -
+
 echo "== prepare installation"
 cd "$ROOT/UniXNU"
 export UNIXNU_ROOT="$ROOT/UniXNU"
