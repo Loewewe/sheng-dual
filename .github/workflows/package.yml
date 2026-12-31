@@ -223,6 +223,9 @@ jobs:
           done
           [ -n "$LLVM_PREFIX" ] || { echo "No usable LLVM toolchain found" >&2; exit 1; }
           echo "Using LLVM toolchain: $LLVM_PREFIX"
+          if [ ! -e /usr/local/opt/llvm ]; then
+            ln -s "$LLVM_PREFIX" /usr/local/opt/llvm 2>/dev/null || sudo ln -sfn "$LLVM_PREFIX" /usr/local/opt/llvm
+          fi
           LLD_PREFIX="$LLVM_PREFIX"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
