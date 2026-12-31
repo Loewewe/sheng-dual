@@ -1,7 +1,12 @@
 name: diag-runners
 on: workflow_dispatch
 jobs:
-  mac15intel:
+  tools:
     runs-on: macos-15-intel
     steps:
-      - run: sw_vers; uname -m; ls /Applications | grep -i xcode || true; xcodebuild -version || true
+      - run: |
+          echo "=== llvm@18 bin:"; ls /usr/local/opt/llvm@18/bin 2>/dev/null | grep -E "lld|llvm-(lib|rc|nm|objcopy)" || echo none
+          echo "=== /usr/local/bin:"; ls /usr/local/bin | grep -E "^(dtc|mtools|mformat|mcopy|unifdef|glslang|rustup|cmake|ninja|pkgconf|zstd)$" || echo none
+          echo "=== /usr/local/opt:"; ls /usr/local/opt | grep -E "llvm|lld|dtc|mtools|unifdef|glslang" || echo none
+          echo "=== brew versions:"; brew list --versions llvm@18 lld dtc mtools unifdef glslang cmake ninja pkgconf zstd rustup openssl@3 2>&1 || true
+          echo "=== which:"; for t in llvm-lib llvm-rc llvm-nm llvm-objcopy lld-link dtc mformat mcopy unifdef glslangValidator cmake ninja pkgconf zstd rustup; do printf "%s: " "$t"; command -v "$t" || echo missing; done
