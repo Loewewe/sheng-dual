@@ -1,0 +1,219 @@
+diff --git a/osfmk/kern/sched_clutch.c b/osfmk/kern/sched_clutch.c
+index a54c14f..46b848d 100644
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -2016,6 +2016,8 @@ extern int sheng_edge_prime_cpu;
+ extern int sheng_edge_gpu_render_boost;
+ extern int sheng_edge_ep_bg_keep;
+ extern int sheng_edge_gold_spill_e;
++extern int sheng_edge_batch_e;
++extern int sheng_edge_x3_borrow;
+ extern bool sheng_sched_has_active_gpu_render(void);
+ extern bool sheng_sched_tg_is_gpu_render(uint64_t tg_id);
+ extern uint32_t sheng_sched_thread_prime_role_ext(thread_t thread);
+@@ -4239,7 +4241,7 @@ sched_edge_thread_bound_pset_id(thread_t thread)
+ /* Forward declaration for some thread migration routines */
+ static bool sched_edge_foreign_running_thread_available(processor_set_t idle_pset);
+ static int sched_edge_running_rebal_candidate_best_eligible_cpu(processor_set_t idle_pset, processor_set_t candidate_pset, sched_bucket_t *highest_eligible_qos_observed, bool pset_lock_held);
+-static processor_set_t sched_edge_migrate_candidate(processor_set_t preferred_pset, thread_t thread, processor_set_t locked_pset, bool switch_pset_locks, processor_t *processor_hint_out, sched_options_t *options_inout);
++static processor_set_t sched_edge_migrate_candidate(processor_set_t preferred_pset, thread_t thread, processor_set_t locked_pset, bool switch_pset_locks, processor_t *processor_hint_out, sched_options_t *options_inout, bool *explicit_swap);
+ 
+ static_assert(sizeof(sched_clutch_edge) == sizeof(uint64_t), "sched_clutch_edge fits in 64 bits");
+ 
+@@ -5893,6 +5895,72 @@ sched_edge_run_count_incr(thread_t thread)
+  * Called on current_processor(), for the current thread, with the pset lock held.
+  */
+ #if __AMP__
++/* SHENG_DF_POLICY_BEGIN
++ * Two opt-in, independent experiments. CpuFreqProbe publishes an inhibit
++ * bit. Inhibit on boot, with an absent governor, or during panel parking.
++ * Counters report placement decisions, not completed CPU time. */
++volatile uint32_t sheng_edge_df_inhibit = 1;
++volatile uint32_t sheng_edge_df_counts[2];
++
++static inline bool
++sheng_df_worker(processor_set_t p, thread_t t)
++{
++	return p != PROCESSOR_SET_NULL && p->pset_type == PSET_AMP_P &&
++	       __atomic_load_n(&sheng_edge_df_inhibit, __ATOMIC_ACQUIRE) == 0 &&
++	       t->sched_mode == TH_MODE_TIMESHARE && t->th_sched_bucket == TH_BUCKET_SHARE_DF &&
++	       t->sched_pri <= BASEPRI_DEFAULT && t->bound_processor == PROCESSOR_NULL &&
++	       !SCHED_CLUTCH_THREAD_PSET_BOUND(t) &&
++	       sched_edge_thread_shared_rsrc_type(t) == CLUSTER_SHARED_RSRC_TYPE_NONE &&
++	       os_atomic_load(&p->recommended_bitmask, relaxed) == 0xf8ULL &&
++	       sheng_sched_thread_prime_role_ext(t) == 0u && !sheng_sched_has_active_gpu_render();
++}
++
++/* This count includes other running threads and higher buckets. On a
++ * context switch the outgoing worker is not yet back on its run queue.
++ * Require five other runnable threads and real CPU service since unblock. */
++static inline bool
++sheng_df_can_spill(processor_set_t p, thread_t t)
++{
++	if (sheng_edge_batch_e != 1 || !sheng_df_worker(p, t) ||
++	    os_atomic_load(&p->pset_runnable_depth[TH_BUCKET_SHARE_DF], relaxed) < 5u) {
++		return false;
++	}
++	uint64_t minimum;
++	nanoseconds_to_absolutetime(2ULL * NSEC_PER_MSEC, &minimum);
++	return t->computation_metered >= minimum;
++}
++
++/* Revalidate the destination under its own lock. Never displace E work. */
++static inline uint64_t
++sheng_df_idle_map(processor_set_t p)
++{
++	return p->cpu_state_map[PROCESSOR_IDLE] & p->recommended_bitmask &
++	       ~p->perfcontrol_cpu_migration_bitmask & ~p->pending_AST_URGENT_cpu_mask &
++	       ~os_atomic_load(&p->pending_AST_PREEMPT_cpu_mask, relaxed);
++}
++
++/* Both callers hold p's lock. The first asks for a reschedule only on
++ * quantum expiry. The second rechecks after the outgoing slice is charged. */
++static inline bool
++sheng_df_x3_ready(processor_set_t p, thread_t t, bool on_cpu)
++{
++	if (sheng_edge_x3_borrow != 1 || sheng_edge_prime_cpu != 7 ||
++	    !sheng_df_worker(p, t) || (sheng_df_idle_map(p) & (1ULL << 7)) == 0 ||
++	    os_atomic_load(&p->pset_runnable_depth[TH_BUCKET_SHARE_DF], relaxed) > 2u) {
++		return false;
++	}
++	uint64_t minimum, service = t->computation_metered;
++	nanoseconds_to_absolutetime(4ULL * NSEC_PER_MSEC, &minimum);
++	if (on_cpu) {
++		const uint64_t now = mach_absolute_time();
++		if (now >= t->computation_epoch) {
++			service += now - t->computation_epoch;
++		}
++	}
++	return service >= minimum;
++}
++/* SHENG_DF_POLICY_END */
++
+ /* R9: When A710 Gold core cpu6 (or cpu5-6) is WFI-parked (<= 4 recommended P cores with bit 6 cleared),
+  * allow excess role == 0 workers (e.g., C2/GC/chunk builders) to overflow from a genuinely backed-up P pset
+  * (> p_cpus) onto idle A510 cores (VDD_APC0), keeping Render (role 3), WindowServer/critical (role 2),
+@@ -5935,6 +6003,12 @@ sched_edge_thread_avoid_processor(processor_t processor, thread_t thread, ast_t
+ 	}
+ 
+ #if __AMP__
++	if ((reason & AST_QUANTUM) != 0 && processor->cpu_id != 7 &&
++	    sheng_df_x3_ready(processor->processor_set, thread, true) &&
++	    sched_edge_thread_preferred_pset(thread) == processor->processor_set->pset_id) {
++		return true;
++	}
++
+ 	/* Intra-PSET Prime X3 rescue: rebalance active GPU render threads stranded on Gold back to Prime CPU 7. */
+ 	if (processor->processor_set->pset_type == PSET_AMP_P &&
+ 	    sheng_edge_prime_cpu >= 0 && sheng_edge_prime_cpu < 64 &&
+@@ -5996,7 +6070,8 @@ sched_edge_thread_avoid_processor(processor_t processor, thread_t thread, ast_t
+ 	    edge.sce_steal_allowed == false
+ #if __AMP__
+ 	    && !(processor->processor_set->pset_type == PSET_AMP_E &&
+-	         sheng_edge_allow_gold_spill_to_e(preferred_pset, thread))
++	         (sheng_edge_allow_gold_spill_to_e(preferred_pset, thread) ||
++	          sheng_df_can_spill(preferred_pset, thread)))
+ #endif
+ 	    ) {
+ 		/*
+@@ -6491,12 +6566,16 @@ sched_edge_switch_pset_lock(processor_set_t selected_pset, processor_set_t locke
+ static processor_set_t
+ sched_edge_migrate_candidate(processor_set_t _Nullable preferred_pset, thread_t thread,
+     processor_set_t locked_pset, bool switch_pset_locks, processor_t *processor_hint_out,
+-    sched_options_t *options_inout)
++    sched_options_t *options_inout, bool *explicit_swap)
+ {
++	*explicit_swap = false;
+ 	processor_set_t selected_pset = preferred_pset;
+ 	cluster_shared_rsrc_type_t shared_rsrc_type = sched_edge_thread_shared_rsrc_type(thread);
+ 	bool shared_rsrc_thread = (shared_rsrc_type != CLUSTER_SHARED_RSRC_TYPE_NONE);
+ 	bool stirring_the_pot = false;
++#if __AMP__
++	bool df_trial = false;
++#endif
+ 
+ 	if (SCHED_CLUTCH_THREAD_PSET_BOUND(thread)) {
+ 		/*
+@@ -6593,6 +6672,21 @@ sched_edge_migrate_candidate(processor_set_t _Nullable preferred_pset, thread_t
+ 			selected_pset = best_e;
+ 		}
+ 	}
++	if (selected_pset == preferred_pset && switch_pset_locks &&
++	    (*options_inout & (SCHED_CSW | SCHED_STIR_POT)) == SCHED_CSW &&
++	    sheng_df_can_spill(preferred_pset, thread)) {
++		for (uint32_t i = 0; i < sched_num_psets; i++) {
++			processor_set_t e = pset_array[i];
++			if (e != PROCESSOR_SET_NULL && e->pset_type == PSET_AMP_E &&
++			    os_atomic_load(&e->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) < 3u &&
++			    (os_atomic_load(&e->cpu_state_map[PROCESSOR_IDLE], relaxed) &
++			    os_atomic_load(&e->recommended_bitmask, relaxed)) != 0) {
++				selected_pset = e;
++				df_trial = true;
++				break;
++			}
++		}
++	}
+ #endif
+ 
+ migrate_candidate_available_check:
+@@ -6603,9 +6697,25 @@ migrate_candidate_available_check:
+ 	}
+ 
+ 	locked_pset = sched_edge_switch_pset_lock(selected_pset, locked_pset, switch_pset_locks);
++#if __AMP__
++	if (df_trial) {
++		df_trial = false;
++		const uint64_t idle = sheng_df_idle_map(selected_pset);
++		if (!idle || !pset_is_recommended(selected_pset) ||
++		    !sheng_df_can_spill(preferred_pset, thread) ||
++		    os_atomic_load(&selected_pset->pset_runnable_depth[TH_BUCKET_SHARE_BG], relaxed) >=
++		    (uint32_t)pset_available_cpu_count(selected_pset)) {
++			selected_pset = preferred_pset;
++			goto migrate_candidate_available_check;
++		}
++		*processor_hint_out = processor_array[lsb_first(idle)];
++		__atomic_fetch_add(&sheng_edge_df_counts[0], 1u, __ATOMIC_RELAXED);
++	}
++#endif
+ 	if (pset_is_recommended(selected_pset) == true) {
+ 		/* Committing to the pset */
+ 		if (stirring_the_pot) {
++			*explicit_swap = true;
+ 			*options_inout |= SCHED_STIR_POT;
+ 		}
+ 		KDBG(MACHDBG_CODE(DBG_MACH_SCHED_CLUTCH, MACH_SCHED_EDGE_CLUSTER_OVERLOAD) | DBG_FUNC_NONE, thread_tid(thread), preferred_pset->pset_id, selected_pset->pset_id, preferred_pset_load);
+@@ -6646,8 +6756,20 @@ sched_edge_choose_processor(processor_set_t pset, processor_t processor, thread_
+ 	 * It might be useful to build a recency metric for the thread for multiple psets and
+ 	 * factor that into the migration decisions.
+ 	 */
+-	chosen_pset = sched_edge_migrate_candidate(preferred_pset, thread, pset, true, &processor, options_inout);
++	bool explicit_swap;
++	chosen_pset = sched_edge_migrate_candidate(preferred_pset, thread, pset, true, &processor, options_inout, &explicit_swap);
+ 	if (chosen_pset) {
++#if __AMP__
++		/* Preserve actual swap hints. Quantum rebalances also set STIR_POT.
++		 * Only borrow an idle, recommended X3. Do not raise the thread role. */
++		if (!explicit_swap && chosen_pset == preferred_pset &&
++		    (*options_inout & SCHED_CSW) != 0 &&
++		    sheng_df_x3_ready(chosen_pset, thread, false)) {
++			__atomic_fetch_add(&sheng_edge_df_counts[1], 1u, __ATOMIC_RELAXED);
++			chosen_pset->last_chosen = 7;
++			return processor_array[7];
++		}
++#endif
+ 		chosen_processor = choose_processor(chosen_pset, processor, thread, options_inout);
+ 	}
+ 	return chosen_processor;
+diff --git a/osfmk/kern/sched_prim.c b/osfmk/kern/sched_prim.c
+index 167c93b..64c1c02 100644
+--- a/osfmk/kern/sched_prim.c
++++ b/osfmk/kern/sched_prim.c
+@@ -170,6 +170,8 @@ TUNABLE(int, sheng_edge_prime_cpu, "edge-prime-cpu", 7);
+ TUNABLE(int, sheng_edge_gpu_render_boost, "edge-gpu-render-boost", 1);
+ TUNABLE(int, sheng_edge_ep_bg_keep, "edge-ep-bg-keep", 1);
+ TUNABLE(int, sheng_edge_gold_spill_e, "edge-gold-spill-e", 1);
++TUNABLE(int, sheng_edge_batch_e, "edge-batch-e", 0);
++TUNABLE(int, sheng_edge_x3_borrow, "edge-x3-borrow", 0);
+ 
+ /* Per-CPU atomic running role published by each CPU itself in processor_state_update_{from_thread,idle}():
+  * 0 = other/idle, 1 = BASEPRI_FOREGROUND, 2 = THREAD_GROUP_FLAGS_CRITICAL, 3 = active GPU render thread.

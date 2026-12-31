@@ -86,6 +86,7 @@ extern volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
 extern volatile uint32_t native_external_display_active __attribute__((weak_import));
 extern volatile uint32_t sheng_thermal_pressure_level __attribute__((weak_import));
 extern volatile uint32_t sheng_sched_low_power __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_inhibit __attribute__((weak_import));
 extern volatile uint32_t sheng_gpu_busy_pm __attribute__((weak_import));
 extern void sheng_wifi_awdl_panel_power(int on) __attribute__((weak_import));
 extern int sheng_edge_prime_cpu __attribute__((weak_import));
@@ -1029,6 +1030,10 @@ void governorThread(void *, wait_result_t) {
         const bool panelOff = readPanelOff() != 0;
         const uint32_t liveThermLevel = readThermalLevel();
         const sheng_cpufreq_policy policy = currentPolicy(liveThermLevel);
+        if (&sheng_edge_df_inhibit) {
+            const bool inhibit = panelOff || policy.sched_low_power || liveThermLevel >= 2u;
+            __atomic_store_n(&sheng_edge_df_inhibit, inhibit ? 1u : 0u, __ATOMIC_RELEASE);
+        }
         if (&sheng_sched_low_power)
             __atomic_store_n(&sheng_sched_low_power, policy.sched_low_power ? 1u : 0u, __ATOMIC_RELEASE);
         const uint32_t nowHid = hidActivity();

@@ -1377,6 +1377,10 @@ extern volatile uint32_t native_gpu_dcvs_extra[5] __attribute__((weak_import));
 extern volatile uint32_t native_gpu_llcc[16] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_cross_type_steals[2] __attribute__((weak_import));
 extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_counts[2] __attribute__((weak_import));
+extern volatile uint32_t sheng_edge_df_inhibit __attribute__((weak_import));
+extern int sheng_edge_batch_e __attribute__((weak_import));
+extern int sheng_edge_x3_borrow __attribute__((weak_import));
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
@@ -1616,6 +1620,13 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
     static const char f_edge[] BL_DC_STR = "[edge] steals E=%u P=%u idle_beside_excess E=%u P=%u\n";
     DD_PUT(f_edge, sheng_edge_cross_type_steals[0], sheng_edge_cross_type_steals[1],
            sheng_edge_idle_beside_excess[0], sheng_edge_idle_beside_excess[1]);
+  }
+  if (&sheng_edge_df_counts && &sheng_edge_df_inhibit && &sheng_edge_batch_e && &sheng_edge_x3_borrow) {
+    static const char f_df[] BL_DC_STR = "[edge df] batch=%d x3=%d inhibit=%u e_select=%u x3_select=%u\n";
+    DD_PUT(f_df, sheng_edge_batch_e, sheng_edge_x3_borrow,
+           __atomic_load_n(&sheng_edge_df_inhibit, __ATOMIC_ACQUIRE),
+           __atomic_load_n(&sheng_edge_df_counts[0], __ATOMIC_RELAXED),
+           __atomic_load_n(&sheng_edge_df_counts[1], __ATOMIC_RELAXED));
   }
   if (&sheng_thermal_row) {
     char trow[256];

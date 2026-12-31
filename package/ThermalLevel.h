@@ -238,15 +238,15 @@ enum {
     THERMAL_LEVEL_EXT_SOURCES = 4,
     THERMAL_LEVEL_SOC_CRIT_MC = 108000,
     THERMAL_LEVEL_SOC_CRIT_RESUME_MC = 105000,
-    THERMAL_LEVEL_BATT_CRIT_MC = 52000,
-    THERMAL_LEVEL_BATT_CRIT_RESUME_MC = 50000
+    THERMAL_LEVEL_BATT_CRIT_MC = 55000,
+    THERMAL_LEVEL_BATT_CRIT_RESUME_MC = 52000
 };
 #define THERMAL_LEVEL_CRIT_HOLD_NS UINT64_C(3000000000)
 
 static const struct thermal_level_trip thermal_level_cpuss_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{90000, 2000}, {95000, 2000}, {108000, 2000}};
 static const struct thermal_level_trip thermal_level_other_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{85000, 2000}, {92000, 2000}, {105000, 2000}};
-static const struct thermal_level_trip thermal_level_batt_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{42000, 1500}, {45000, 1500}, {48000, 1500}};
-static const struct thermal_level_trip thermal_level_chg_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{8, 2}, {12, 2}, {15, 2}};
+static const struct thermal_level_trip thermal_level_batt_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{46000, 2000}, {50000, 2000}, {54000, 2000}};
+static const struct thermal_level_trip thermal_level_chg_trips[THERMAL_LEVEL_TRIPS] SHENG_THERMAL_RO_CONST = {{10, 2}, {13, 2}, {16, 2}};
 
 struct thermal_level_ext_input {
     int32_t batt_mc;        /* battery pack temperature in millidegrees C, or THERMAL_NONE */
@@ -302,7 +302,7 @@ static inline uint32_t thermal_level_iopm_warning(unsigned level)
 }
 
 /* Multi-source step: updates base CPU/GPU thermal_level_state plus CPUSS/OTHER/Battery/Charger fusion
- * and sustained critical overtemp (SoC >= 108 C or Battery >= 52 C for >= 3 s -> THERMAL_LEVEL_SLEEPING). */
+ * and sustained critical overtemp (SoC >= 108 C or Battery >= 55 C for >= 3 s -> THERMAL_LEVEL_SLEEPING). */
 static inline unsigned thermal_level_step_multi(
     struct thermal_level_state *s,
     struct thermal_level_ext_state *ext,
