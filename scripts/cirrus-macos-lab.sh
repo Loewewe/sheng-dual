@@ -92,7 +92,9 @@ for cand in /opt/homebrew/opt/llvm /opt/homebrew/opt/llvm@22 /opt/homebrew/opt/l
 done
 [ -n "$LLVM_PREFIX" ] || { echo "No usable LLVM toolchain found" >&2; exit 1; }
 echo "Using LLVM toolchain: $LLVM_PREFIX"
-ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm 2>/dev/null || sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
+if [ "$LLVM_PREFIX" != "/opt/homebrew/opt/llvm" ] && [ ! -e /opt/homebrew/opt/llvm ]; then
+  ln -s "$LLVM_PREFIX" /opt/homebrew/opt/llvm 2>/dev/null || sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm
+fi
 LLD_LINK=""
 for d in "$LLVM_PREFIX" /opt/homebrew/opt/lld /opt/homebrew/opt/lld@22 /opt/homebrew/opt/lld@20; do
   if [ -x "$d/bin/lld-link" ]; then LLD_LINK="$d/bin/lld-link"; break; fi
