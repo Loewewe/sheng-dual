@@ -28,13 +28,17 @@ python3 --version
 if ! command -v ipsw >/dev/null 2>&1; then
   IPSW_DIR="$ROOT/ipsw-bin"
   mkdir -p "$IPSW_DIR"
-  IPSW_URL=$(curl -fsSL https://api.github.com/repos/blacktop/ipsw/releases/latest | python3 -c "import sys,json; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d['assets'] if a['name'].endswith('_macOS_universal.tar.gz')))")
+  IPSW_URL="https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_universal.tar.gz"
   curl -fsSL "$IPSW_URL" -o "$ROOT/ipsw.tar.gz"
   tar -xzf "$ROOT/ipsw.tar.gz" -C "$IPSW_DIR"
-  chmod +x "$IPSW_DIR"/ipsw 2>/dev/null || true
-  export PATH="$IPSW_DIR:$PATH"
+  IPSW_BIN="$(find "$IPSW_DIR" -type f -name ipsw | head -n 1)"
+  chmod +x "$IPSW_BIN"
+  export PATH="$(dirname "$IPSW_BIN"):$PATH"
 fi
 command -v ipsw
+
+export PATH="$(brew --prefix rustup)/bin:$PATH"
+command -v rustup
 
 clone_pin() {
   local dir="$1" url="$2" commit="$3"
