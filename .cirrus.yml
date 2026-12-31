@@ -1,0 +1,11 @@
+task:
+  name: sheng macOS lab (tahoe, arm64, Xcode 26.6)
+  only_if: $CIRRUS_BRANCH == 'cirrus-try'
+  macos_instance:
+    image: ghcr.io/cirruslabs/macos-runner:tahoe
+  timeout_in: 2h
+  env:
+    HOMEBREW_NO_AUTO_UPDATE: "1"
+  build_script: bash scripts/cirrus-macos-lab.sh
+  artifacts:
+    path: artifacts/
