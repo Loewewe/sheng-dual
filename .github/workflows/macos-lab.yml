@@ -51,7 +51,7 @@ jobs:
 
   images:
     if: ${{ !inputs.export_build_inputs }}
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       UNIXNU_IPSW_JOBS: 16
@@ -199,7 +199,7 @@ jobs:
         run: |
           brew install dtc mtools bison glslang blacktop/tap/ipsw
           LLVM_PREFIX=""
-          for cand in /usr/local/opt/llvm@22 /usr/local/opt/llvm@18 /opt/homebrew/opt/llvm "$(brew --prefix llvm 2>/dev/null)"; do
+          for cand in /usr/local/opt/llvm@22 /usr/local/opt/llvm@18 /usr/local/opt/llvm@20 /opt/homebrew/opt/llvm@20 /opt/homebrew/opt/llvm "$(brew --prefix llvm 2>/dev/null)"; do
             if [ -x "$cand/bin/clang" ] && [ -x "$cand/bin/llvm-lib" ] && [ -x "$cand/bin/llvm-rc" ] && [ -x "$cand/bin/llvm-nm" ] && [ -x "$cand/bin/llvm-objcopy" ] && [ -x "$cand/bin/lld-link" ]; then
               LLVM_PREFIX="$cand"
               break
