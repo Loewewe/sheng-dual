@@ -1,18 +1,16 @@
 workflows:
   sheng-macos-lab:
-    name: sheng macOS lab (M2, Xcode 26.6)
+    name: sheng macOS boot rebuild (M2, Xcode 26.6, BLE HID patch)
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
       xcode: 26.6
       vars:
         HOMEBREW_NO_AUTO_UPDATE: "1"
+        UNIXNU_SKIP_ROOT_STORAGE: "1"
     scripts:
-      - name: Build macOS images and root storage
+      - name: Build macOS boot images
         script: bash scripts/cirrus-macos-lab.sh
     artifacts:
-      - artifacts/*.img
-      - artifacts/*.macho
-      - artifacts/*.json
-      - artifacts/*.zst
-      - artifacts/*.dbr
+      - artifacts/boot-12gb.img
+      - artifacts/package.manifest.json

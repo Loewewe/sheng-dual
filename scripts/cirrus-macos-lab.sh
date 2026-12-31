@@ -167,6 +167,7 @@ scripts/package.sh \
   --unixnu ../UniXNU \
   --uefi ../uefi-sheng
 
+if [ "${UNIXNU_SKIP_ROOT_STORAGE:-0}" != "1" ]; then
 echo "== build root storage"
 cd "$ROOT/UniXNU"
 python3 - <<'PY'
@@ -181,6 +182,9 @@ for window in ctx.board['userdata']['windows']:
     objects += ['--object', f'{name}.vroot={ctx.tree}/build/verified-root-{name}/hashes.bin']
 subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
 PY
+else
+  echo "== skip root storage (UNIXNU_SKIP_ROOT_STORAGE=1)"
+fi
 
 echo "== stage artifacts"
 WORK_DIR="$ROOT/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos"
