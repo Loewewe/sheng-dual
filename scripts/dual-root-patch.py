@@ -2,7 +2,7 @@
 """Dual-boot patch: ShengUfs RootLayout prefers the unixnu partition, then userdata."""
 from pathlib import Path
 
-HEADER = Path("UniXNU/drivers/ShengUfs/RootLayout.h")
+HEADER = Path("device/drivers/ShengUfs/RootLayout.h")
 START = '  static const char wanted[] = "userdata";\n'
 END = "  gRootDiagnostic.first = layout->userdataFirst;\n"
 
