@@ -213,9 +213,17 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          brew install dtc mtools bison glslang blacktop/tap/ipsw
+          LLVM_PREFIX=""
+          for cand in /usr/local/opt/llvm@22 /usr/local/opt/llvm@18 /opt/homebrew/opt/llvm "$(brew --prefix llvm 2>/dev/null)"; do
+            if [ -x "$cand/bin/clang" ] && [ -x "$cand/bin/llvm-lib" ] && [ -x "$cand/bin/llvm-rc" ] && [ -x "$cand/bin/llvm-nm" ] && [ -x "$cand/bin/llvm-objcopy" ] && [ -x "$cand/bin/lld-link" ]; then
+              LLVM_PREFIX="$cand"
+              break
+            fi
+          done
+          [ -n "$LLVM_PREFIX" ] || { echo "No usable LLVM toolchain found" >&2; exit 1; }
+          echo "Using LLVM toolchain: $LLVM_PREFIX"
+          LLD_PREFIX="$LLVM_PREFIX"
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
