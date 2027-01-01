@@ -34,6 +34,7 @@ enum {
     SHENG_CT_FCC_QUANT_UA        = 100000u, /* 100 mA quantization step */
     SHENG_CT_FCC_DEADBAND_UA     = 200000u, /* 200 mA deadband to prevent GLINK chatter */
     SHENG_CT_NORMAL_RELAX_FCC_UA = 8000000u, /* screen-on relaxed mode stays at or below 8 A */
+    SHENG_CT_USB_HOT_FCC_UA      = 1000000u, /* USB-C NTC >= 60 C caps FCC at 1 A until a valid <= 55 C sample */
     SHENG_CT_GLITCH_DELTA_MC     = 10001,   /* reject >= 10.001 C jump up to 2 consecutive ticks */
     SHENG_CT_GLITCH_MAX_SKIPS    = 2u,
     SHENG_CT_TGAME_GPU_ENTER_PM  = 450u,
@@ -331,10 +332,32 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
         return;
     }
 
+    /* USB connector NTC latch: set at >= 60 C, released only by a valid <= 55 C sample or disconnect.
+     * A missing or sentinel USB sample leaves the latch unchanged. */
+    const uint8_t usb_sample = (in->usb_valid && in->usb_mc != SHENG_CT_TEMP_NONE) ? 1u : 0u;
+    if (usb_sample) {
+        if (in->usb_mc >= 60000) st->usb_hot = 1u;
+        else if (in->usb_mc <= 55000) st->usb_hot = 0u;
+    }
+
     /* Update [VIRTUAL-SENSOR] with 10 C glitch filter. */
     uint8_t fallback = 0u;
     const int32_t raw_virtual = sheng_ct_virtual_raw_mc(in, &fallback);
-    if (raw_virtual == SHENG_CT_TEMP_NONE) return;
+    if (raw_virtual == SHENG_CT_TEMP_NONE) {
+        /* No pack temperature sample: never release limits; only tighten FCC if a latched USB
+         * hot condition is still above its cap. The ADSP thermal level is left untouched. */
+        out->jeita_tier = st->jeita_tier;
+        out->usb_hot = st->usb_hot;
+        out->thermal_level = st->applied_level;
+        out->fcc_ua = st->applied_fcc_ua;
+        if (st->usb_hot && st->applied_fcc_ua > SHENG_CT_USB_HOT_FCC_UA) {
+            st->applied_fcc_ua = SHENG_CT_USB_HOT_FCC_UA;
+            st->need_reset_send = 1u;
+            out->fcc_ua = st->applied_fcc_ua;
+            out->write_due = 1u;
+        }
+        return;
+    }
     if (st->has_virtual) {
         int32_t diff = raw_virtual - st->virtual_mc;
         if (diff < 0) diff = -diff;
@@ -423,14 +446,8 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
         }
     }
 
-    /* 3. Pack JEITA safety backstop (raw battery_mc) + USB connector NTC safety backstop. */
+    /* 3. Pack JEITA safety backstop (raw battery_mc); the USB connector latch was updated above. */
     st->jeita_tier = sheng_ct_update_jeita(st->jeita_tier, in->battery_mc);
-    if (in->usb_valid) {
-        if (in->usb_mc >= 60000) st->usb_hot = 1u;
-        else if (in->usb_mc <= 55000) st->usb_hot = 0u;
-    } else {
-        st->usb_hot = 0u;
-    }
 
     uint32_t eff_fcc = st->sic_fcc_ua;
     if (st->profile == SHENG_CT_PROFILE_NORMAL && in->normal_relax &&
@@ -447,7 +464,7 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
         if (eff_fcc > 1000000u) eff_fcc = 1000000u;
         if (st->profile == SHENG_CT_PROFILE_NORMAL && level < 14u) level = 14u;
     }
-    if (st->usb_hot && eff_fcc > 1000000u) eff_fcc = 1000000u;
+    if (st->usb_hot && eff_fcc > SHENG_CT_USB_HOT_FCC_UA) eff_fcc = SHENG_CT_USB_HOT_FCC_UA;
 
     if (level > max_lvl) level = max_lvl;
     if (eff_fcc < SHENG_CT_FCC_MIN_UA) eff_fcc = SHENG_CT_FCC_MIN_UA;

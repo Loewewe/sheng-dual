@@ -449,6 +449,72 @@ static void test_normal_relax(void) {
     CHECK(out.profile == SHENG_CT_PROFILE_CHG_ONLY && out.thermal_level == 0u && out.fcc_ua == 18000000u);
 }
 
+static void test_usb_guard_sample_loss(void) {
+    ShengChargeThermal st;
+    ShengCtInput in = {};
+    ShengCtOutput out = {};
+    sheng_ct_init(&st);
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u;
+    in.battery_mc = 30000; in.usb_valid = 1u; in.usb_mc = 60500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && st.applied_level == 0u);
+
+    /* Missing USB NTC samples (invalid or sentinel) must not release the hot latch or FCC cap. */
+    in.usb_valid = 0u; in.usb_mc = SHENG_CT_TEMP_NONE;
+    for (unsigned i = 0; i < 4; ++i) {
+        sheng_ct_step(&st, &in, &out);
+        CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.write_due == 0u);
+    }
+    in.usb_valid = 1u; in.usb_mc = SHENG_CT_TEMP_NONE;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.write_due == 0u);
+    in.usb_mc = 60500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA);
+
+    /* 55.001 C holds the latch; 55.000 C releases it. */
+    in.usb_mc = 55001;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA);
+    in.usb_mc = 55000;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 0u && out.fcc_ua == 22000000u);
+
+    /* No pack temperature sample: hot connector tightens FCC to 1 A without changing the level. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u;
+    in.battery_mc = 38000; in.usb_valid = 1u; in.usb_mc = 60500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.thermal_level > 0u);
+    const uint8_t level = st.applied_level;
+    st.applied_fcc_ua = 6000000u;
+    in.battery_mc = SHENG_CT_TEMP_NONE; in.usb_valid = 0u; in.usb_mc = SHENG_CT_TEMP_NONE;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.write_due == 1u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.thermal_level == level);
+    CHECK(st.applied_level == level && st.applied_fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.virtual_mc == SHENG_CT_TEMP_NONE);
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.write_due == 0u && out.fcc_ua == SHENG_CT_USB_HOT_FCC_UA && out.usb_hot == 1u);
+
+    /* A stricter prior cap (300 mA JEITA / level 15) is preserved when the pack sample disappears. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u;
+    in.battery_mc = 47000; in.usb_valid = 1u; in.usb_mc = 60500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua == 300000u && out.thermal_level == 15u);
+    in.battery_mc = SHENG_CT_TEMP_NONE; in.usb_valid = 0u; in.usb_mc = SHENG_CT_TEMP_NONE;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.write_due == 0u && out.fcc_ua == 300000u && out.thermal_level == 15u && out.usb_hot == 1u);
+    CHECK(st.applied_level == 15u && st.applied_fcc_ua == 300000u);
+
+    /* Unplug resets the hot latch and releases the ADSP limits. */
+    in.external = 0u;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.write_due == 1u && out.thermal_level == 0u && out.fcc_ua == SHENG_CT_FCC_DEFAULT_UA && out.usb_hot == 0u);
+    CHECK(st.usb_hot == 0u && st.applied_level == 0u && st.applied_fcc_ua == SHENG_CT_FCC_DEFAULT_UA);
+}
+
 static uint32_t le32_u(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -542,6 +608,7 @@ int main(void) {
     test_monitor_bat_all_12_steps();
     test_sic_bat_pid_all_profiles_and_jeita();
     test_normal_relax();
+    test_usb_guard_sample_loss();
     test_battmgr_op_battery_set();
     test_thermal_bypass_v2();
     printf("PASS %u charge-thermal checks\n", g_checks);

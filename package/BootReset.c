@@ -32,6 +32,16 @@ static uint64_t smc2(uint64_t fid, uint64_t a1, uint64_t a2, uint64_t *r2) {
   return x0;
 }
 
+// Gunyah watchdog status reports whether the timer is enabled in x1 and the time since the last ping in x2.
+static uint64_t smc2_status(uint64_t fid, uint64_t *r1, uint64_t *r2) {
+  register uint64_t x0 __asm__("x0") = fid, x1 __asm__("x1") = 0, x2 __asm__("x2") = 0, x3 __asm__("x3") = 0;
+  __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
+                   "x14", "x15", "x16", "x17");
+  if (r1) *r1 = x1;
+  if (r2) *r2 = x2;
+  return x0;
+}
+
 static uint64_t psci(uint64_t fid, uint64_t a1) {
   register uint64_t x0 __asm__("x0") = fid, x1 __asm__("x1") = a1, x2 __asm__("x2") = 0, x3 __asm__("x3") = 0;
   __asm__ volatile("smc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) :: "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13",
@@ -41,6 +51,8 @@ static uint64_t psci(uint64_t fid, uint64_t a1) {
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 static int platform_off_available, platform_reset_available;
+void boot_reset_watchdog_stop(void);
+static void boot_reset_clear_bootloader(void);
 static int platform_power_invoke(uint32_t fid) {
   const int64_t status = (int64_t)psci(fid, 0);
   // A completed PSCI transition never returns to this kernel.
@@ -50,11 +62,31 @@ static int platform_power_invoke(uint32_t fid) {
 static int platform_halt_restart(unsigned type) {
   IOLog("[power] platform request %u off=%d reset=%d\n", type,
         platform_off_available, platform_reset_available);
+  if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU || type == kPERestartCPU) {
+    // A clean transition must not leave "bootloader" as the reason the stock bootloader reads next time.
+    boot_reset_clear_bootloader();
+  }
   if (type == kPEHaltCPU || type == kPEUPSDelayHaltCPU) {
     // With a charger attached the always-on island can stay powered through SYSTEM_OFF, and the
     // inherited Gunyah watchdog would reset the SoC about 30 s later instead of staying off.
-    const int64_t wdt = (int64_t)smc2(BR_WDT_CONTROL, BR_WDT_DISABLE, 0, NULL);
-    IOLog("[power] shutdown watchdog disable rc=%lld\n", (long long)wdt);
+    // Stop our pings first, then verify the timer really reports disabled and retry once if not.
+    boot_reset_watchdog_stop();
+    uint64_t state = 0, since = 0, after = 0;
+    const int64_t status = (int64_t)smc2_status(BR_WDT_STATUS, &state, &since);
+    if (status == 0 && (state & 1u)) {
+      int64_t wdt = (int64_t)smc2(BR_WDT_CONTROL, BR_WDT_DISABLE, 0, NULL);
+      int64_t check = (int64_t)smc2_status(BR_WDT_STATUS, &after, &since);
+      if (wdt == 0 && check == 0 && (after & 1u)) {
+        wdt = (int64_t)smc2(BR_WDT_CONTROL, BR_WDT_DISABLE, 0, NULL);
+        check = (int64_t)smc2_status(BR_WDT_STATUS, &after, &since);
+      }
+      IOLog("[power] shutdown watchdog status=%lld state=%llx since=%llu disable=%lld check=%lld after=%llx\n",
+            (long long)status, (unsigned long long)state, (unsigned long long)since, (long long)wdt,
+            (long long)check, (unsigned long long)after);
+    } else {
+      IOLog("[power] shutdown watchdog status=%lld state=%llx (not enabled)\n",
+            (long long)status, (unsigned long long)state);
+    }
   }
   return boot_power_dispatch(type, platform_off_available, platform_reset_available,
                              platform_power_invoke);
@@ -117,6 +149,27 @@ static int open_maps(struct reset_maps *m, int want_write) {
   return 0;
 }
 
+// Permanent read/write channel mapping of the SDAM APID; the reset-reason cell is cleared lock-free on clean
+// halt/restart from shutdown context, where the probe's temporary mappings are no longer valid.
+static volatile uint32_t *saved_sdam_chn;
+static uint8_t saved_normal_cell;
+static void boot_reset_save_reboot_cell(const struct reset_maps *m, uint8_t cell) {
+  if (saved_sdam_chn || m->f.owner != m->a.ee) return;
+  const uint64_t size = boot_reset_page_round((uint64_t)BR_CHNL_APID_STRIDE * ((uint64_t)m->f.apid + 1));
+  volatile uint32_t *chn = map(SpmiChnls, size);
+  if (!chn) return;
+  saved_sdam_chn = chn + (BR_CHNL_APID_STRIDE * (uint64_t)m->f.apid) / 4;
+  saved_normal_cell = (uint8_t)(cell & ~BR_REBOOT_MASK);
+}
+static void boot_reset_clear_bootloader(void) {
+  volatile uint32_t *ch = saved_sdam_chn;
+  if (!ch) return;
+  ch[BR_WDATA0 / 4] = saved_normal_cell;
+  ch[BR_CMD / 4] = br_cmd(BR_OP_EXT_WRITEL, BR_REBOOT_CELL, 0);
+  const int rc = br_wait(ch);
+  IOLog("[power] reboot reason clear cell=%02x rc=%d\n", (unsigned)saved_normal_cell, rc);
+}
+
 // The arbiter and the SDAM cell, read only. Fills text; returns 0 when the cell can be written (version known, APID found, owned by this EE).
 int boot_reset_probe(char *text, unsigned cap) {
   const uint64_t ver = psci(PsciVersion, 0);
@@ -127,6 +180,7 @@ int boot_reset_probe(char *text, unsigned cap) {
   int open_rc = open_maps(&m, 0), read_rc = -1;
   if (!open_rc) read_rc = br_read8(m.obs, &m.a, m.f.apid, BR_REBOOT_CELL, &cell);
   const int writable = !open_rc && !read_rc && m.f.owner == m.a.ee;
+  if (writable) boot_reset_save_reboot_cell(&m, cell);
   snprintf(text, cap, "psci v%x reset=%lld reset2_32=%lld reset2_64=%lld | spmi v%08x apids=%u open=%d find=%d apid=%d owner=%d sdam48=%02x read=%d ok=%d",
            (unsigned)ver, (long long)f_reset, (long long)f2_32, (long long)f2_64, m.a.core ? m.f.version : 0, m.a.core ? m.f.apids : 0, open_rc,
            m.find, m.find ? -1 : m.f.apid, m.find ? -1 : m.f.owner, cell, read_rc, writable);

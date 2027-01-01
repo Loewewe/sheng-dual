@@ -607,7 +607,8 @@ class ShengBattery : public IOPMPowerSource {
         ShengCtOutput out = {};
         sheng_ct_step(&chargeThermal, &in, &out);
         if (out.write_due) {
-            sheng_battmgr_set_thermal_level(&bm, (int)out.thermal_level);
+            if (!externalConnected || out.virtual_mc != SHENG_CT_TEMP_NONE)
+                sheng_battmgr_set_thermal_level(&bm, (int)out.thermal_level);
             sheng_battmgr_set_fcc_ua(&bm, out.fcc_ua);
             const uint32_t fccMa = out.fcc_ua / 1000u;
             if (out.profile != lastCtProfile || out.thermal_level != lastCtLevel || fccMa != lastCtFccMa) {

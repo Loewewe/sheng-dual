@@ -578,6 +578,90 @@ index 2f71f32..c46cdfd 100644
      struct hci_dev h={.q=q,.dev={.q=q}};struct qca_btsoc_version version;
      int e=qca_read_soc_version(&h,&version,QCA_WCN7850);
      if(!e) {
+diff --git a/src/qbt_tty.c b/src/qbt_tty.c
+index 67c3e70..7017709 100644
+--- a/src/qbt_tty.c
++++ b/src/qbt_tty.c
+@@ -64,6 +64,7 @@ static struct {
+     uint8_t rx[BT_TTY_FIFO],tx[BT_TTY_FIFO];
+     int boot;           /* -1 pending, 0 ready, else errno */
+     bool power_pending;
++    bool soft_off;      /* stopped by BlueTool deepsleep; link stays ready and powers on at next write */
+     int power_result;
+     char firmware[64];
+     uint64_t rx_dropped;
+@@ -168,6 +169,25 @@ static int bt_tty_power_on(void)
+     return error?error:result;
+ }
+ 
++/* BlueTool's deepsleep script stops the controller while bluetoothd keeps the serial link. Keep boot at 0
++ * (soft_off) so the link looks asleep rather than failed; a later write or boot request powers it back on. */
++static int bt_tty_power_off(void)
++{
++    int error=0,result;
++    lck_mtx_lock(&bt_tty_lock);
++    if(bt_tty.power_pending || !bt_ops.power){lck_mtx_unlock(&bt_tty_lock);return EBUSY;}
++    bt_tty.soft_off=true;
++    bt_tty.power_pending=true;bt_tty.power_result=EINPROGRESS;
++    lck_mtx_unlock(&bt_tty_lock);
++    error=bt_ops.power(bt_ops.context,false);
++    lck_mtx_lock(&bt_tty_lock);
++    if(error){bt_tty.power_pending=false;bt_tty.power_result=error;bt_tty.soft_off=false;}
++    struct timespec timeout={30,0};
++    while(bt_tty.power_pending && !error)error=msleep(&bt_tty.power_pending,&bt_tty_lock,PZERO|PCATCH,"btpower",&timeout);
++    result=bt_tty.power_result;lck_mtx_unlock(&bt_tty_lock);
++    return error?error:result;
++}
++
+ /* The serial device. One client at a time, as the daemon asks with TIOCEXCL. */
+ static int bt_tty_open(dev_t dev __unused,int flags __unused,int devtype __unused,struct proc *p)
+ {
+@@ -247,6 +267,12 @@ static int bt_tty_write(dev_t dev __unused,struct uio *uio,int ioflag)
+     while(uio_resid(uio)>0 && !error) {
+         uint32_t n=(uint32_t)MIN((user_ssize_t)sizeof(chunk),uio_resid(uio));
+         lck_mtx_lock(&bt_tty_lock);
++        if(bt_tty.soft_off) {
++            lck_mtx_unlock(&bt_tty_lock);
++            error=bt_tty_power_on();
++            if(error) break;
++            lck_mtx_lock(&bt_tty_lock);
++        }
+         /* Whole chunks only, so a failed wait leaves the client's data untouched. */
+         while(!(error=bt_tty_io_status()) && n>BT_TTY_FIFO-bt_tty.tx_len) {
+             if(ioflag&IO_NDELAY){error=EAGAIN;break;}
+@@ -379,6 +405,17 @@ static int bt_tty_power_on_sysctl SYSCTL_HANDLER_ARGS
+     return SYSCTL_OUT(req,&result,sizeof(result));
+ }
+ SYSCTL_PROC(_kern,OID_AUTO,qbt_power_on,CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED,NULL,0,bt_tty_power_on_sysctl,"I","WCN7850 startup request");
++static int bt_tty_power_off_sysctl SYSCTL_HANDLER_ARGS
++{
++#pragma unused(oidp,arg1,arg2)
++    int result=0;
++    if(req->newptr)return EPERM;
++    if(!req->oldptr)return SYSCTL_OUT(req,&result,sizeof(result));
++    bt_tty_count(0);
++    result=bt_tty_power_off();
++    return SYSCTL_OUT(req,&result,sizeof(result));
++}
++SYSCTL_PROC(_kern,OID_AUTO,qbt_power_off,CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED,NULL,0,bt_tty_power_off_sysctl,"I","WCN7850 deepsleep request");
+ 
+ int qbt_transport_init(const struct qbt_transport_ops *ops)
+ {
+@@ -402,8 +439,12 @@ void qbt_transport_power_result(bool enabled,int error,const char *firmware,uint
+     (void)bt_tty_make_node();
+     lck_mtx_lock(&bt_tty_lock);
+     if(firmware) strlcpy(bt_tty.firmware,firmware,sizeof(bt_tty.firmware));
+-    if(enabled && !error){bt_tty.speed=speed;if(!bt_tty.open)bt_tty_termios_default();}
+-    bt_tty.boot=error?error:enabled?0:ENETDOWN;
++    if(enabled && !error){bt_tty.speed=speed;if(!bt_tty.open)bt_tty_termios_default();bt_tty.soft_off=false;}
++    if(enabled && error==EAGAIN && bt_tty.soft_off)bt_tty.boot=0; /* sleep-gated start: stay softly off */
++    else {
++        bt_tty.boot=error?error:enabled?0:bt_tty.soft_off?0:ENETDOWN;
++        if(error)bt_tty.soft_off=false;
++    }
+     if(!enabled || error)bt_tty.rx_head=bt_tty.rx_len=bt_tty.tx_head=bt_tty.tx_len=0;
+     bt_tty.power_pending=false;bt_tty.power_result=error;
+     printf("[bluetooth tty] power=%u error=%d firmware=%s speed=%u\n",enabled,error,firmware?firmware:"",speed);
 diff --git a/tests/ble_adv_fixup_test.c b/tests/ble_adv_fixup_test.c
 new file mode 100644
 index 0000000..6c19a1e
@@ -1348,6 +1432,19 @@ index d0bb5be..a91807f 100644
 +    destroy(f);free(f);
 +}
 +int main(void){initialization();failures();progress_reports();speed_settle();receive_pressure();discovery();discovery_trace();sleep_and_wake();lost_wake();clock_failure();tx_ibs_boundaries();wake_during_clock_stop();refused_write();le_ready_events();le_conn_param_floor_persists();puts("PASS: original Linux WCN7850 setup, firmware/BID fallback, NVM edits, H4 fragmentation/backpressure, status failure, true timeout, partial DMA TX, IBS packet boundaries, clock/wake recovery, terminal clock faults, wake during a clock stop, refused writes, bounded discovery trace callbacks, ordered LE ready-event synthesis and LE connection parameter floor across boot, off/on and fault recovery");}
+diff --git a/tools/check-kernel.py b/tools/check-kernel.py
+index 45197c6..465a762 100644
+--- a/tools/check-kernel.py
++++ b/tools/check-kernel.py
+@@ -48,7 +48,7 @@ for source in sources:
+ symbols = subprocess.check_output(['nm', '-g', *map(str, objects)], text=True)
+ (out/'symbols.txt').write_text(symbols)
+ defined = [line.split()[-1] for line in symbols.splitlines() if ' T ' in line or ' S ' in line or ' D ' in line]
+-sysctls = {'_sysctl__kern_qbt_'+s for s in ('boot', 'power_on', 'firmware')}
++sysctls = {'_sysctl__kern_qbt_'+s for s in ('boot', 'power_on', 'power_off', 'firmware')}
+ board_exports = set(args.board_export)
+ unscoped = [s for s in defined if not s.startswith('_qbt_') and s not in sysctls|board_exports]
+ if unscoped:
 diff --git a/tools/test-ble-adv.py b/tools/test-ble-adv.py
 new file mode 100644
 index 0000000..ab5f2c8
@@ -1416,3 +1513,37 @@ index 0000000..c4eacd9
 +    "output": res.stdout.strip(),
 +    "inputs": {s: hashlib.sha256((root / s).read_bytes()).hexdigest() for s in sources},
 +}, indent=2) + "\n")
+diff --git a/userland/BlueTool.c b/userland/BlueTool.c
+index 8e82c6a..d529515 100644
+--- a/userland/BlueTool.c
++++ b/userland/BlueTool.c
+@@ -23,6 +23,20 @@ static int state(void) {
+     if(sysctlbyname("kern.qbt_boot",&result,&length,NULL,0))return errno;
+     return length==sizeof(result)?result:EIO;
+ }
++static int power_off(void) {
++    int result=EIO;size_t length=sizeof(result);
++    if(sysctlbyname("kern.qbt_power_off",&result,&length,NULL,0)) {
++        int error=errno;
++        if(error==EPERM)return 0;
++        if(error!=ENOENT)return error;
++        /* Older kernel without deepsleep: report the controller state as before. */
++        error=state();
++        return (error==ENETDOWN||error==EPERM)?0:error;
++    }
++    if(length!=sizeof(result))return EIO;
++    if(result==ENETDOWN||result==EPERM)return 0;
++    return result;
++}
+ static void handle(xpc_object_t message) {
+     if(xpc_get_type(message)!=XPC_TYPE_DICTIONARY)return;
+     xpc_object_t reply=xpc_dictionary_create_reply(message);if(!reply)return;
+@@ -32,7 +46,7 @@ static void handle(xpc_object_t message) {
+         xpc_object_t args=xpc_dictionary_get_value(message,"kMsgArgs");
+         const char *script=args && xpc_get_type(args)==XPC_TYPE_DICTIONARY?xpc_dictionary_get_string(args,"script"):NULL;
+         if(script && (!strcmp(script,"boot") || !strcmp(script,"init")))error=power_on();
+-        else if(script && !strcmp(script,"deepsleep")){error=state();if(error==ENETDOWN||error==EPERM)error=0;}
++        else if(script && !strcmp(script,"deepsleep"))error=power_off();
+         else error=EINVAL;
+         os_log(logger,"script %{public}s result %d",script?script:"missing",error);
+     }
