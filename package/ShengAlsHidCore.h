@@ -18,7 +18,7 @@ extern "C" {
 #define SHENG_ALS_HID_EVENT_TYPE_ALS           12u
 #define SHENG_ALS_HID_MAX_LUX                  100000u
 #define SHENG_ALS_HID_DEFAULT_INTERVAL_US      250000u
-#define SHENG_ALS_HID_MIN_INTERVAL_US          50000u
+#define SHENG_ALS_HID_MIN_INTERVAL_US          200000u
 #define SHENG_ALS_HID_MAX_INTERVAL_US          5000000u
 
 typedef struct {
@@ -58,14 +58,14 @@ static inline void sheng_als_hid_filter_set_interval(ShengAlsHidFilter *f, uint3
 }
 
 /* Returns 1 when a HID ALS event should be dispatched to IOHIDEventService clients:
- * always on the first valid sample, whenever integer lux changes, or once per report interval. */
+ * first valid sample, clock rollback, or at most once per report interval. The rate cap keeps
+ * noisy ambient-light samples from flooding CoreBrightness and its brightness loop. */
 static inline int sheng_als_hid_filter_accept(ShengAlsHidFilter *f, uint32_t lux, uint64_t now_ms)
 {
     if (!f) return 0;
     if (lux > SHENG_ALS_HID_MAX_LUX) lux = SHENG_ALS_HID_MAX_LUX;
     const uint64_t min_ms = (uint64_t)f->report_interval_us / 1000ull;
     if (!f->has_dispatched ||
-        lux != f->last_lux ||
         now_ms < f->last_dispatch_ms ||
         (now_ms - f->last_dispatch_ms) >= min_ms) {
         f->has_dispatched = 1u;

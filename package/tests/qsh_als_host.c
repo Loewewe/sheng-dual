@@ -511,22 +511,25 @@ static void test_als_hid_core(void)
     /* ReportInterval clamping */
     CHECK(sheng_als_clamp_report_interval_us(0u) == SHENG_ALS_HID_DEFAULT_INTERVAL_US);
     CHECK(sheng_als_clamp_report_interval_us(1000u) == SHENG_ALS_HID_MIN_INTERVAL_US);
-    CHECK(sheng_als_clamp_report_interval_us(100000u) == 100000u);
+    CHECK(sheng_als_clamp_report_interval_us(100000u) == SHENG_ALS_HID_MIN_INTERVAL_US);
+    CHECK(sheng_als_clamp_report_interval_us(300000u) == 300000u);
     CHECK(sheng_als_clamp_report_interval_us(99999999u) == SHENG_ALS_HID_MAX_INTERVAL_US);
 
-    /* Dispatch filter: first sample, change detection, interval gating, wrap safety */
+    /* Dispatch filter: first sample, strict report-interval rate limit, clock rollback */
     ShengAlsHidFilter f;
     sheng_als_hid_filter_init(&f, 250000u);
     CHECK(sheng_als_hid_filter_accept(&f, 100u, 1000u) == 1);
     CHECK(sheng_als_hid_filter_accept(&f, 100u, 1100u) == 0);
-    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1100u) == 1);
-    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1349u) == 0);
-    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1350u) == 1);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1100u) == 0); /* lux change inside interval is coalesced */
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1249u) == 0);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1250u) == 1);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1499u) == 0);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 1500u) == 1);
     CHECK(sheng_als_hid_filter_accept(&f, 101u, 100u) == 1); /* clock rollback accepted */
-    sheng_als_hid_filter_set_interval(&f, 50000u);
-    CHECK(f.report_interval_us == 50000u);
-    CHECK(sheng_als_hid_filter_accept(&f, 101u, 149u) == 0);
-    CHECK(sheng_als_hid_filter_accept(&f, 101u, 150u) == 1);
+    sheng_als_hid_filter_set_interval(&f, 100000u);
+    CHECK(f.report_interval_us == SHENG_ALS_HID_MIN_INTERVAL_US);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 299u) == 0);
+    CHECK(sheng_als_hid_filter_accept(&f, 101u, 300u) == 1);
 
     /* Built-in display container UUID matches NativeLegacyDisplay/NativeHidInput FNV-1a v5 format */
     char u0[37], u1[37];

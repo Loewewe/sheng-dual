@@ -43,6 +43,7 @@ class ShengAlsHidService : public IOHIDEventService {
     uint32_t lastLux = 0u;
     bool pendingValid = false;
     bool hasSample = false;
+    bool timerArmed = false;
 
     static uint64_t nowMs() {
         uint64_t ns = 0;
@@ -66,7 +67,13 @@ class ShengAlsHidService : public IOHIDEventService {
 
     static void dispatchTimerFired(OSObject *owner, IOTimerEventSource *) {
         ShengAlsHidService *self = OSDynamicCast(ShengAlsHidService, owner);
-        if (self) self->flushPending();
+        if (!self) return;
+        if (self->stateLock) {
+            IOLockLock(self->stateLock);
+            self->timerArmed = false;
+            IOLockUnlock(self->stateLock);
+        }
+        self->flushPending();
     }
 
     void flushPending() {
@@ -227,12 +234,17 @@ public:
 
     void onLuxSample(uint32_t mlux) {
         if (!stateLock || !dispatchTimer) return;
+        bool arm = false;
         IOLockLock(stateLock);
         pendingMlux = mlux;
         pendingValid = true;
+        if (!timerArmed) {
+            timerArmed = true;
+            arm = true;
+        }
         IOLockUnlock(stateLock);
         native_als_hid_stats[1] = native_als_hid_stats[1] + 1;
-        dispatchTimer->setTimeoutUS(1);
+        if (arm) dispatchTimer->setTimeoutUS(1);
     }
 };
 
