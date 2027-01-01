@@ -62,6 +62,7 @@ clone_pin uefi-sheng https://github.com/UniXNU/uefi-sheng.git "$PIN_UEFI"
 
 echo "== UniXNU addon_tools hook and combined GopFramebuffer display branch"
 git -C UniXNU apply "$ROOT/patches/upstream/unixnu-468-addon-tools.patch"
+git -C UniXNU/drivers/AppleKeyStoreState apply "$ROOT/patches/upstream/applekeystore-nopass-unlocked.patch"
 GOP_DIR="$ROOT/UniXNU/drivers/GopFramebuffer"
 git -C "$GOP_DIR" fetch -q --depth 1 https://github.com/Loewewe/GopFramebuffer.git sheng-display-34-35-37
 git -C "$GOP_DIR" diff HEAD FETCH_HEAD -- NativeLegacyDisplay.cpp | git -C "$GOP_DIR" apply

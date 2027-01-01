@@ -148,6 +148,11 @@ int native_aks_keybag_enabled(void) {
     }
     return cached;
 }
+// Seeded macOS Data has no keybag passcode, so report the bag as unlocked-since-boot instead of lock-disabled;
+// otherwise LocalAuthentication treats the account as PasscodeNotSet and refuses Touch ID before/unlock.
+int native_aks_no_passcode_unlocked(void) {
+    return 1;
+}
 int native_aks_passcode_reset(void) {
     static int cached = -2;
     if (cached == -2) {
