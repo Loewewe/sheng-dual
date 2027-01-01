@@ -263,6 +263,17 @@ class ShengBattery : public IOPMPowerSource {
         if (!qcom_ucsi_connection || !qcom_ucsi_connection(&generation, &status)) return false;
         const uint64_t now = chargeNowMs();
         if (!cableKnown || generation != cableGeneration) {
+            if (cableKnown && generation != cableGeneration) {
+                /* A new cable starts a new DP handshake; never reuse a monitor's old PAN ack. */
+                if (dpSwapTimer) dpSwapTimer->cancelTimeout();
+                dpSwapArmed = false; dpSwapSentGen = 0; dpSwapRetries = 0;
+                panAcked = false; panAttempts = 0;
+                if (sheng_dp_altmode_reset_link) sheng_dp_altmode_reset_link();
+                if (wasUp && sheng_dp_altmode_start && panTimer) {
+                    panAttempts = 0;
+                    panTimer->setTimeoutMS(kPanInitialDelayMs);
+                }
+            }
             // Keep a boot-cable authentication started through battmgr alive across UCSI's first
             // status handoff; later generation changes still reconnect.
             const bool keepBootAuth = !cableKnown && auth.online &&
@@ -280,7 +291,8 @@ class ShengBattery : public IOPMPowerSource {
         const int real_type = ((bm.valid >> BmRealType) & 1u) ? bm.value[BmRealType] : 0;
         const int xm_pd = ((bm.valid >> BmUsbOnline) & 1u) && bm.value[BmUsbOnline] != 0 &&
                           real_type >= 6 && real_type <= 8;
-        sheng_charge_auth_observe(&auth, connected, (pd_sink || xm_pd) ? 6 : 5, now);
+        const int usb_type = (pd_sink || xm_pd) ? (real_type >= 6 && real_type <= 8 ? real_type : 6) : 5;
+        sheng_charge_auth_observe(&auth, connected, usb_type, now);
         scheduleDpRoleSwap(generation, status);
         return true;
     }
@@ -311,6 +323,11 @@ class ShengBattery : public IOPMPowerSource {
         OSSafeReleaseNULL(match);
         return enumerated;
     }
+    bool weakChargerPort() const {
+        const int mv = ((bm.valid >> BmUsbVoltage) & 1u) ? bm.value[BmUsbVoltage] : 0;
+        const int limit = ((bm.valid >> BmUsbLimit) & 1u) ? bm.value[BmUsbLimit] : 0;
+        return mv > 0 && mv <= 5200 && limit > 0 && limit <= 1500000;
+    }
     void scheduleDpRoleSwap(uint32_t gen, uint32_t status) {
         if (!dpSwapEnabled || !dpSwapTimer || !qcom_ucsi_request_data_host || !panAcked) return;
         const bool connected = ((status >> 19) & 1u) != 0u;
@@ -318,7 +335,7 @@ class ShengBattery : public IOPMPowerSource {
         const bool altmode = ((status >> 22) & 1u) != 0u;
         const uint32_t partner = (status >> 29) & 7u;
         const bool dpActive = (&sheng_dp_is_active && sheng_dp_is_active());
-        if (!connected || opmode != 3u || altmode || partner != 1u || dpActive) {
+        if (!connected || opmode != 3u || altmode || partner != 1u || dpActive || weakChargerPort()) {
             if (dpSwapArmed) {
                 dpSwapTimer->cancelTimeout();
                 dpSwapArmed = false;
@@ -344,6 +361,7 @@ class ShengBattery : public IOPMPowerSource {
         const bool altmode = ((status >> 22) & 1u) != 0u;
         const uint32_t partner = (status >> 29) & 7u;
         if (!connected || opmode != 3u || altmode || partner != 1u || gen == self->dpSwapSentGen) return;
+        if (self->weakChargerPort()) return;
         if (self->isUsbDeviceEnumerated()) {
             self->dpSwapSentGen = gen;
             return;

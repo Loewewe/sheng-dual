@@ -171,12 +171,22 @@ void sheng_charge_auth_observe(ShengChargeAuth *a, int online, int usb_type, uin
     }
     if (!a->enabled || !pd) return;
     if (!a->online) {
-        a->online = 1; a->generation++; a->state = ChargeGaugeCheck; a->due_ms = now;
+        a->online = 1; a->last_usb_type = (uint8_t)usb_type;
+        a->generation++; a->state = ChargeGaugeCheck; a->due_ms = now;
+    } else if (usb_type == 8 && a->last_usb_type < 8u && !a->pps_reprobed &&
+               (a->state == ChargeDone || a->state == ChargeFailed) && !a->adapter_verified &&
+               a->gauge_verified == 3u) {
+        /* ADSP can report fixed PD first and enter PD_PPS later; probe PDO2/SVID once on the upgrade. */
+        a->last_usb_type = 8u; a->pps_reprobed = 1u;
+        a->tries = 0; a->pdo2_reprobes = 0; a->pdo2_reprobe_due_ms = 0;
+        a->diagnostic_valid &= ~((1u << ChargeAdapterSvid) | (1u << ChargePdo2));
+        a->result = 0; a->state = ChargeAdapterCheck; a->due_ms = now;
     } else if (a->fg1_failed && !(a->gauge_verified & 1u) && !a->fg1_late_done &&
                a->fg1_late_due_ms > now) {
         /* SharkyWoA: allow immediate late FG1 retry upon charger attach. */
         a->fg1_late_due_ms = now;
     } else if (a->state == ChargeDone || a->state == ChargeFailed) {
+        if ((uint8_t)usb_type > a->last_usb_type) a->last_usb_type = (uint8_t)usb_type;
         a->diagnostic_due = 1;
     }
 }
@@ -418,10 +428,20 @@ int sheng_charge_auth_receive(ShengChargeAuth *a, const uint8_t *data, uint32_t 
         }
         diagnostics(a, a->result);
         break;
-    case ChargeDiagnostics:
+    case ChargeDiagnostics: {
+        const int pdo2_was_zero = !(a->diagnostic_valid & (1u << ChargePdo2)) || a->diagnostic[ChargePdo2] == 0;
+        if (a->diagnostic_cursor == ChargePdo2 && value != 0 && !a->adapter_verified && pdo2_was_zero &&
+            a->pdo2_reprobe_due_ms == 0 && a->pdo2_reprobes >= Pdo2MaxReprobes) {
+            /* Firmware entered PPS after the auth pass finished; retry adapter discovery. */
+            a->tries = 0; a->pdo2_reprobes = 0; a->pdo2_reprobe_due_ms = 0;
+            a->diagnostic_valid &= ~((1u << ChargeAdapterSvid) | (1u << ChargePdo2));
+            a->result = 0; a->state = ChargeAdapterCheck; a->due_ms = now;
+            break;
+        }
         a->diagnostic[a->diagnostic_cursor] = (int32_t)value;
         a->diagnostic_valid |= 1u << a->diagnostic_cursor; a->diagnostic_cursor++;
         break;
+    }
     default:
         break;
     }
