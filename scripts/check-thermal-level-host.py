@@ -67,29 +67,29 @@ static void test_multisource_fusion_and_hysteresis(void) {
     struct thermal_level_ext_input in = {35000, 0, 1000000000ull};
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_NOMINAL);
 
-    // Battery pack temperature: 42 C -> Moderate, 45 C -> Heavy, 48 C -> Trapping; 1.5 C hysteresis.
-    in.batt_mc = 42000;
+    // Battery pack temperature: 46 C -> Moderate, 50 C -> Heavy, 54 C -> Trapping; 2 C hysteresis.
+    in.batt_mc = 46000;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_MODERATE);
-    in.batt_mc = 41000; // within 1.5 C hysteresis (40.5 C)
+    in.batt_mc = 44100; // within 2 C hysteresis (>= 44 C)
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_MODERATE);
-    in.batt_mc = 45000;
+    in.batt_mc = 50000;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_HEAVY);
-    in.batt_mc = 48000;
+    in.batt_mc = 54000;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_TRAPPING);
-    in.batt_mc = 46600; // holds trapping above 46.5 C
+    in.batt_mc = 52100; // holds trapping above 52 C
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_TRAPPING);
-    in.batt_mc = 40400; // drops cleanly to nominal
+    in.batt_mc = 43800; // drops cleanly to nominal
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_NOMINAL);
 
-    // Charger BmThermalLevel fusion with hysteresis (8 / 12 / 15, hyst 2).
+    // Charger BmThermalLevel fusion with hysteresis (10 / 13 / 16, hyst 2).
     in.batt_mc = 35000;
-    in.charger_level = 8;
+    in.charger_level = 10;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_MODERATE);
-    in.charger_level = 7; // inside hysteresis (>= 6)
+    in.charger_level = 9; // inside hysteresis (>= 8)
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_MODERATE);
-    in.charger_level = 12;
+    in.charger_level = 13;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_HEAVY);
-    in.charger_level = 15;
+    in.charger_level = 16;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_TRAPPING);
     in.charger_level = 5;
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_NOMINAL);
@@ -145,20 +145,20 @@ static void test_sustained_critical_sleeping(void) {
     assert(thermal_level_step_multi(&s, &ext, g, 1, ++samples, &in) == THERMAL_LEVEL_HEAVY);
     assert(ext.sleeping == 0);
 
-    // 3. Sustained Battery >= 52 C for >= 3.0 s enters SLEEPING even when TSENS is stale!
+    // 3. Sustained Battery >= 55 C for >= 3.0 s enters SLEEPING even when TSENS is stale!
     set_groups(g, 50000, 50000, 50000, 50000, 50000, 50000);
-    in.batt_mc = 52000;
+    in.batt_mc = 55000;
     in.now_ns = 30000000000ull;
     assert(thermal_level_step_multi(&s, &ext, g, 0, samples, &in) == THERMAL_LEVEL_TRAPPING);
     in.now_ns = 33000000000ull;
     assert(thermal_level_step_multi(&s, &ext, g, 0, samples, &in) == THERMAL_LEVEL_SLEEPING);
-    // Holds at 50.5 C, clears at 49.9 C.
-    in.batt_mc = 50500;
+    // Holds at 52.5 C, clears below 52 C.
+    in.batt_mc = 52500;
     in.now_ns = 34000000000ull;
     assert(thermal_level_step_multi(&s, &ext, g, 0, samples, &in) == THERMAL_LEVEL_SLEEPING);
-    in.batt_mc = 49900;
+    in.batt_mc = 51900;
     in.now_ns = 35000000000ull;
-    assert(thermal_level_step_multi(&s, &ext, g, 0, samples, &in) == THERMAL_LEVEL_TRAPPING);
+    assert(thermal_level_step_multi(&s, &ext, g, 0, samples, &in) == THERMAL_LEVEL_HEAVY);
     assert(ext.sleeping == 0);
 }
 
@@ -325,7 +325,7 @@ int main() {
     // 1. Quiet pressure transitions (0 <-> 1 <-> 2): mTPL & sheng_thermal_pressure_level track full level,
     //    while IOPM thermal warning stays at 0 with ZERO duplicate notifications or log spam.
     gNowNs += 1000000000ull;
-    native_battery_stats[4] = 4200; // 42 C -> Moderate (1)
+    native_battery_stats[4] = 4600; // 46 C -> Moderate (1)
     sheng_thermal_sample();
     sheng_thermal_level_tick();
     assert(sheng_thermal_pressure_level == THERMAL_LEVEL_MODERATE);
@@ -334,7 +334,7 @@ int main() {
     assert(gIOLogCalls == 1);
 
     gNowNs += 1000000000ull;
-    native_battery_stats[4] = 4500; // 45 C -> Heavy (2)
+    native_battery_stats[4] = 5000; // 50 C -> Heavy (2)
     sheng_thermal_sample();
     sheng_thermal_level_tick();
     assert(sheng_thermal_pressure_level == THERMAL_LEVEL_HEAVY);
@@ -365,21 +365,21 @@ int main() {
 
     // 2. While sleeping, tick is a no-op.
     gNowNs += 1000000000ull;
-    native_battery_stats[4] = 4500;
+    native_battery_stats[4] = 5000;
     sheng_thermal_sample();
     sheng_thermal_level_tick();
     assert(sheng_thermal_pressure_level == THERMAL_LEVEL_HEAVY);
     sheng_system_sleeping = 1;
     gNowNs += 1000000000ull;
-    native_battery_stats[4] = 5300;
+    native_battery_stats[4] = 5600;
     sheng_thermal_level_tick();
     assert(sheng_thermal_pressure_level == THERMAL_LEVEL_HEAVY);
     assert(gIopmEvents.size() == 1);
     assert(gIopmNotifs.empty());
     sheng_system_sleeping = 0;
 
-    // 3. Severe overheat: Battery 48 C -> TRAPPING (3) -> IOPM kIOPMThermalLevelWarning (100) immediately.
-    native_battery_stats[4] = 4800;
+    // 3. Severe overheat: Battery 54 C -> TRAPPING (3) -> IOPM kIOPMThermalLevelWarning (100) immediately.
+    native_battery_stats[4] = 5400;
     gNowNs += 1000000000ull;
     sheng_thermal_sample();
     sheng_thermal_level_tick();
@@ -402,7 +402,7 @@ int main() {
     sheng_thermal_level_tick();
     assert(gIopmEvents.size() == 2 && gIopmEvents.back().val == 100u);
 
-    native_battery_stats[4] = 4800; // t0 + 6 s: bounce back to TRAPPING cancels hold, no duplicate event
+    native_battery_stats[4] = 5400; // t0 + 6 s: bounce back to TRAPPING cancels hold, no duplicate event
     gNowNs += 1000000000ull;
     sheng_thermal_sample();
     sheng_thermal_level_tick();
@@ -429,8 +429,8 @@ int main() {
     assert(gIopmEvents.size() == 3 && gIopmEvents.back().val == 0u);
     assert(gIOLogCalls == 3);
 
-    // 5. Sustained Battery >= 52 C for 3 s -> TRAPPING (100) -> SLEEPING (110 + kIOPMOverTemp ONCE).
-    native_battery_stats[4] = 5300;
+    // 5. Sustained Battery >= 55 C for 3 s -> TRAPPING (100) -> SLEEPING (110 + kIOPMOverTemp ONCE).
+    native_battery_stats[4] = 5500;
     gNowNs += 1000000000ull;
     sheng_thermal_sample();
     sheng_thermal_level_tick();
