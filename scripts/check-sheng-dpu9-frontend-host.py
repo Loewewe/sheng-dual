@@ -51,6 +51,11 @@ def check_staging(gop, target):
     print('PASS isolated sheng staging and changed input refusal', flush=True)
 
 
+def run_color(gop, target):
+    subprocess.run([sys.executable, str(gop / 'Test/check-color-matrix.py'),
+                    str(target / 'NativeLegacyDisplay.cpp')], check=True)
+
+
 def run_layers(gop, target):
     tests = target / 'Test'
     tests.mkdir()
@@ -122,6 +127,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='sheng-dpu9-host-') as tmp:
         target = Path(tmp) / 'frontend'
         check_staging(args.gop, target)
+        run_color(args.gop, target)
         run_layers(args.gop, target)
         run_swaps(args.gop, target)
         backend = [sys.executable, HERE / 'check-dpu9-backend-host.py', '--gop', target]

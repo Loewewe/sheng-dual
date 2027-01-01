@@ -514,6 +514,15 @@ void worker(void *,wait_result_t) {
 #endif
         if (__atomic_load_n(&bt.sleep_requested, __ATOMIC_ACQUIRE)) {
             sleepQuiesceOnWorker();
+            uint32_t command=__atomic_exchange_n(&bt.power_request,0u,__ATOMIC_ACQ_REL);
+            if(command) {
+                if(command==1 && bt.powered) powerResult(true,0);
+                else if(command==2) {
+                    int error=powerOff();
+                    bt.sleep_gated_by_us=false;
+                    powerResult(false,error);
+                } else if(command==1 && !bt.powered) powerResult(true,-EAGAIN);
+            }
             waitUntil(nullptr, UINT64_MAX);
             continue;
         }

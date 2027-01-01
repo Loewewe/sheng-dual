@@ -1973,6 +1973,30 @@ int main() {
         assert(dpu9RunDeferredStop(&gDpu9, staleEpoch));
         assert(gHostMmioAccesses == accBeforeStale && gDpu9.started &&
                ops->scanoutBusy(ops->context, layers[0].surface.first));
+        // DSPP PCC 4.0: a staged matrix is written to both DSPP blocks and flushed with CTL_FLUSH
+        // bit 29; clearing it reprograms opMode=0 through the fast-flip path.
+        sm8550_dpu9::Matrix warm = sm8550_dpu9::kUnityMatrix;
+        warm.q[4] = (sm8550_dpu9::kQ32One * 3LL) / 4LL;
+        const uint32_t pcc0 = sm8550_dpu9::kDsppBase + sm8550_dpu9::kDsppPccOffset;
+        const uint32_t pcc1 = sm8550_dpu9::kDsppBase + 0x2000u + sm8550_dpu9::kDsppPccOffset;
+        const uint32_t ctl = sm8550_dpu9::ctlBase(0u);
+        assert(sheng_dpu9_set_matrix(0u, &warm) == 0);
+        assert(__atomic_load_n(&gPccPending, __ATOMIC_ACQUIRE) == 1u);
+        assert(ops->present(ops->context, &layers[0], 1u, false, &hint));
+        assert(mock.mdp[pcc0] == 1u && mock.mdp[pcc1] == 1u);
+        assert(mock.mdp[ctl + sm8550_dpu9::kCtlDsppFlushBase] == (1u << 4));
+        assert(mock.mdp[ctl + sm8550_dpu9::kCtlDsppFlushBase + 4u] == (1u << 4));
+        assert((mock.mdp[kCtlFlushOff] & (1u << 29)) != 0u);
+        assert(native_dpu9_color_diag[5] >= 1u && native_dpu9_pcc_diag[7] == 0u);
+        sm8550_dpu9::Matrix got{};
+        assert(sheng_dpu9_get_matrix(0u, &got) == 0 && memcmp(&got, &warm, sizeof got) == 0);
+        mock.hwLatchClearAll();
+        assert(ops->pollLatched(ops->context, &confirm));
+        assert(sheng_dpu9_set_matrix(0u, nullptr) == 0);
+        assert(ops->present(ops->context, &layers[0], 1u, true, &hint));
+        assert(mock.mdp[pcc0] == 0u && mock.mdp[pcc1] == 0u);
+        mock.hwLatchClearAll();
+        assert(ops->pollLatched(ops->context, &confirm));
         mock.clearOnCtlFlushRead = mock.ctlFlushReads + 1u;
         ops->stop(ops->context);
         assert(gHostMmioActive == 0u && gHostMmioEnters == gHostMmioExits && gHostMmioDenied > 0u);

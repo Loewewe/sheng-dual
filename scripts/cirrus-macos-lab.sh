@@ -65,7 +65,8 @@ git -C UniXNU apply "$ROOT/patches/upstream/unixnu-468-addon-tools.patch"
 GOP_DIR="$ROOT/UniXNU/drivers/GopFramebuffer"
 git -C "$GOP_DIR" fetch -q --depth 1 https://github.com/Loewewe/GopFramebuffer.git sheng-display-34-35-37
 git -C "$GOP_DIR" diff HEAD FETCH_HEAD -- NativeLegacyDisplay.cpp | git -C "$GOP_DIR" apply
-echo "5f566cb38a0a29f308ab23d3a7478292d7561569b0df6f4d398af42193655897  $GOP_DIR/NativeLegacyDisplay.cpp" | shasum -a 256 -c -
+git -C "$GOP_DIR" apply "$ROOT/patches/upstream/gop-color-matrix.patch"
+echo "8855fcdb415112c2df9df863908f6164675c000f7c567f33e7e41e30d1c4545e  $GOP_DIR/NativeLegacyDisplay.cpp" | shasum -a 256 -c -
 
 echo "== dual-root patch"
 python3 device/scripts/dual-root-patch.py

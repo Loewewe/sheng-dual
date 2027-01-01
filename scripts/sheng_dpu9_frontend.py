@@ -5,16 +5,17 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-# GopFramebuffer 9c23b508 with PRs #34, #35 and #37 combined (Loewewe fork branch sheng-display-34-35-37),
-# then the local sheng LCD identity/refresh and cursor-coalescing patches applied.
+# GopFramebuffer 9c23b508 with PRs #34, #35, #37 and #36 combined (Loewewe fork branch
+# sheng-display-34-35-37 plus patches/upstream/gop-color-matrix.patch), then the local sheng
+# LCD identity/refresh and cursor-coalescing patches applied.
 # Re-review both sides when changing the pin or the local LCD patches.
 INPUTS = {
     'NativeDpuBackend.h': 'c21c6e8642d2a8e20922363d818cc26f1e69acc84a5462383347d44b1d0abee8',
-    'NativeLegacyDisplay.cpp': '5f566cb38a0a29f308ab23d3a7478292d7561569b0df6f4d398af42193655897',
+    'NativeLegacyDisplay.cpp': '8855fcdb415112c2df9df863908f6164675c000f7c567f33e7e41e30d1c4545e',
 }
 OUTPUTS = {
     'NativeDpuBackend.h': 'b3aca771a29d7b314e35252cd18886cea7599eb58f38a3ed22f2ffc8520da221',
-    'NativeLegacyDisplay.cpp': 'f9bbe5c2172811eb69950e5d63a4ed40fd8904182c5a4f2756aedcb5e1444526',
+    'NativeLegacyDisplay.cpp': '6a517a898373bf6297741d13f0895b582e4b2ed74bf55962e62ddad9d327e109',
 }
 INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
 

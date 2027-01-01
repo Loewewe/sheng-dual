@@ -369,7 +369,9 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
     if (mon_idx >= 0 && st->profile == SHENG_CT_PROFILE_NORMAL) {
         /* thermal-normal.conf encodes screen-on level as target / 100. */
         level = (uint32_t)(kShengCtMonitorBat[mon_idx].target / 100u);
-        if (in->normal_relax) level = (uint32_t)kShengCtMonitorRelaxLevels[mon_idx];
+        /* Board NTC fallback tracks raw battery temperature, not skin; keep the official map. */
+        if (in->normal_relax && !st->sensor_fallback)
+            level = (uint32_t)kShengCtMonitorRelaxLevels[mon_idx];
     }
     /* CHG-ONLY (screen off) decodes target % 100 == 0; TGAME has no MONITOR-BAT section -> level 0. */
 

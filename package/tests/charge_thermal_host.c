@@ -386,14 +386,22 @@ static void test_normal_relax(void) {
     in.dt_ms = 2000u;
     in.max_level = 15u;
     in.normal_relax = 1u;
+    in.board_valid = 1u;
 
     in.battery_mc = 32000;
+    in.quiet_mc = in.cpu_mc = in.charger0_mc = in.wifi_mc = 30000;
     sheng_ct_step(&st, &in, &out);
-    CHECK(out.thermal_level == 0u && out.fcc_ua == SHENG_CT_NORMAL_RELAX_FCC_UA);
+    CHECK(out.sensor_fallback == 0u && out.thermal_level == 0u && out.fcc_ua == SHENG_CT_NORMAL_RELAX_FCC_UA);
 
     for (unsigned i = 0; i < SHENG_CT_MONITOR_LEVELS; ++i) {
         in.battery_mc = kShengCtMonitorBat[i].trig_mc;
+        /* Balance the other NTC terms so virtual_mc equals the raw battery trigger. */
+        const int32_t delta = in.battery_mc - 865 -
+                              (int32_t)((971LL * in.battery_mc) / 1000LL);
+        in.quiet_mc = in.battery_mc + delta;
+        in.cpu_mc = in.charger0_mc = in.wifi_mc = in.battery_mc;
         sheng_ct_step(&st, &in, &out);
+        CHECK(out.sensor_fallback == 0u);
         CHECK((int32_t)out.thermal_level == expected_lvl[i]);
         CHECK(out.fcc_ua <= SHENG_CT_NORMAL_RELAX_FCC_UA);
     }
@@ -421,6 +429,16 @@ static void test_normal_relax(void) {
     in.battery_mc = 30000; in.usb_valid = 1u; in.usb_mc = 60500;
     sheng_ct_step(&st, &in, &out);
     CHECK(out.usb_hot == 1u && out.fcc_ua <= 1000000u);
+
+    /* ADC/board fallback must not use the relaxed level map; the 8 A ceiling still applies. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u; in.normal_relax = 1u;
+    in.board_valid = 0u; in.battery_mc = 38500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.sensor_fallback == 1u);
+    CHECK(out.thermal_level == 9u);
+    CHECK(out.fcc_ua <= SHENG_CT_NORMAL_RELAX_FCC_UA);
 
     /* CHG-ONLY (screen off) keeps its official 18 A allowance. */
     sheng_ct_init(&st);
