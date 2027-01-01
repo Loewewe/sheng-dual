@@ -52,6 +52,9 @@ clone_pin() {
 echo "== checkout sources"
 clone_pin device https://github.com/Loewewe/sheng-dual.git "$DEVICE_COMMIT"
 git -C device submodule update --init --recursive --depth 1 2>/dev/null || git -C device submodule update --init --recursive
+git -C device/drivers/ShengNovatekTouch apply "$ROOT/patches/upstream/shengnovatek-pen-mode.patch"
+git -C device/drivers/ShengHidInput apply "$ROOT/patches/upstream/shenghidinput-pen-ble.patch"
+git -C device/drivers/QcaBluetooth apply "$ROOT/patches/upstream/qcabluetooth-stylus-adv-le-interval.patch"
 if [ ! -d device/drivers/Ath12kWifi/deps/linux ]; then
   git clone -q --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git device/drivers/Ath12kWifi/deps/linux
 fi
