@@ -1503,6 +1503,7 @@ extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
 extern volatile uint32_t native_dpu9_refresh_diag[11] __attribute__((weak_import));
+extern volatile uint32_t native_dpu9_refresh_measured[4] __attribute__((weak_import));
 extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
 extern volatile uint32_t native_dpu9_live_diag[16] __attribute__((weak_import));
 extern uint32_t native_dpu9_layer_stats[2][5] __attribute__((weak_import));
@@ -1552,6 +1553,14 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
 #pragma clang diagnostic ignored "-Wformat-nonliteral"
   static const char f_time[] BL_DC_STR = "[disp clock] uptime_us=%llu mach_abs=%llu\n";
   DD_PUT(f_time, (unsigned long long)(now_ns / 1000), (unsigned long long)now_abs);
+  if (&native_legacy_prepare_report) {
+    char status[256];
+    status[0] = 0;
+    (void)native_legacy_prepare_report(status, sizeof status);
+    status[sizeof status - 1] = 0;
+    static const char f_display[] BL_DC_STR = "[display] %s\n";
+    DD_PUT(f_display, status);
+  }
   if (&native_legacy_frame_lag) {
     static const char f_lag[] BL_DC_STR = "[mfb lag] -2=%u -1=%u 0=%u +1=%u +2=%u +3=%u 4+=%u unk=%u\n";
     const volatile uint32_t *l = native_legacy_frame_lag;
@@ -1623,6 +1632,12 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
         "[dpu9 refresh] attempts=%u ok=%u fail=%u err=%u req=%u intf_vp=%u dsi_total=0x%x cur=%u frc=%u/%u/%u\n";
       const volatile uint32_t *r = native_dpu9_refresh_diag;
       DD_PUT(f_ref, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]);
+      if (&native_dpu9_refresh_measured) {
+        static const char f_ref_rate[] BL_DC_STR =
+          "[dpu9 refresh rate] measured_mhz=%u intf_frames=%u/%u window_us=%u\n";
+        const volatile uint32_t *q = native_dpu9_refresh_measured;
+        DD_PUT(f_ref_rate, q[0], q[1], q[2], q[3]);
+      }
     }
     if (&native_dpu9_ubwc_diag) {
       static const char f_ubwc[] BL_DC_STR =

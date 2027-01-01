@@ -53,6 +53,9 @@ volatile uint32_t native_dpu9_pcc_diag[8];
 volatile int32_t native_dpu9_pcc_gamma = 1;
 volatile int32_t native_dpu9_pcc_mask = 3;
 uint32_t native_dpu9_refresh_diag[11];
+// [0]=measured millihertz after the last refresh switch, [1]/[2]=frame-counter
+// advance on INTF_1/INTF_2 in the sample window, [3]=window in microseconds.
+volatile uint32_t native_dpu9_refresh_measured[4];
 bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
 void native_adreno_scanout_released(void) __attribute__((weak_import));
 bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
@@ -2978,6 +2981,48 @@ static uint32_t dpu9FinishRefreshLocked(Dpu9State &st, const RefreshLatch &latch
     return 0u;
 }
 
+static void dpu9MeasureRefreshRate(Dpu9State *st) {
+#if defined(SHENG_DPU9_HOST_TEST)
+    (void)st;
+#else
+    if (!st || !st->io.rdMdp) return;
+    uint64_t f0 = 0, f1 = 0, a0 = 0, a1 = 0;
+    hwLock();
+    {
+        DpuMmioGuard mmio;
+        if (st->started && mmio.entered()) {
+            f0 = readFramePairLocked(*st);
+            a0 = mach_absolute_time();
+        }
+    }
+    hwUnlock();
+    if (!f0 || !a0) return;
+    IOSleep(50);
+    hwLock();
+    {
+        DpuMmioGuard mmio;
+        if (st->started && mmio.entered()) {
+            f1 = readFramePairLocked(*st);
+            a1 = mach_absolute_time();
+        }
+    }
+    hwUnlock();
+    if (!f1 || a1 <= a0) return;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(a1 - a0, &ns);
+    if (!ns) return;
+    const uint32_t l0 = uint32_t(f0), l1 = uint32_t(f1);
+    const uint32_t r0 = uint32_t(f0 >> 32), r1 = uint32_t(f1 >> 32);
+    const uint32_t dl = l1 - l0, dr = r1 - r0;
+    const uint32_t frames = dl < dr ? dl : dr;
+    const uint64_t mhz = uint64_t(frames) * 1000000000000ull / ns;
+    native_dpu9_refresh_measured[0] = mhz > 0xffffffffull ? 0xffffffffu : uint32_t(mhz);
+    native_dpu9_refresh_measured[1] = dl;
+    native_dpu9_refresh_measured[2] = dr;
+    native_dpu9_refresh_measured[3] = ns / 1000ull > 0xffffffffull ? 0xffffffffu : uint32_t(ns / 1000ull);
+#endif
+}
+
 static bool dpu9SetRefreshRate(void *ctx, uint32_t hz) {
     auto *st = static_cast<Dpu9State *>(ctx);
     if (!st) return false;
@@ -3079,6 +3124,7 @@ static bool dpu9SetRefreshRate(void *ctx, uint32_t hz) {
     native_dpu9_refresh_diag[10] = st->refreshFrcLastErr;
     hwUnlock();
 
+    if (ok && switching) dpu9MeasureRefreshRate(st);
     if (ok && switching && &sheng_touch_refresh_changed) {
         sheng_touch_refresh_changed();
     }
