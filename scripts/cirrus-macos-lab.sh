@@ -168,6 +168,9 @@ if [ ! -f "$WORK_DIR/runtime/data.dbr" ]; then
 fi
 echo "32cc8a1f8bfd5195e89421a5be9b5db1a58608e1da22aee2de6e1aad520209ab  $WORK_DIR/runtime/data.dbr" | shasum -a 256 -c -
 
+echo "== extract firmware and fingerprint TAs before runtime staging"
+(cd "$ROOT/device" && python3 scripts/download-sheng-firmware.py && python3 scripts/extract-sheng-firmware.py --delete-archive)
+
 echo "== prepare installation"
 cd "$ROOT/UniXNU"
 export UNIXNU_ROOT="$ROOT/UniXNU"

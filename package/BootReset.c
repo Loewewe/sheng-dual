@@ -50,6 +50,12 @@ static int platform_power_invoke(uint32_t fid) {
 static int platform_halt_restart(unsigned type) {
   IOLog("[power] platform request %u off=%d reset=%d\n", type,
         platform_off_available, platform_reset_available);
+  if (type == kPEHaltCPU) {
+    // With a charger attached the always-on island can stay powered through SYSTEM_OFF, and the
+    // inherited Gunyah watchdog would reset the SoC about 30 s later instead of staying off.
+    const int64_t wdt = (int64_t)smc2(BR_WDT_CONTROL, BR_WDT_DISABLE, 0, NULL);
+    IOLog("[power] shutdown watchdog disable rc=%lld\n", (long long)wdt);
+  }
   return boot_power_dispatch(type, platform_off_available, platform_reset_available,
                              platform_power_invoke);
 }
