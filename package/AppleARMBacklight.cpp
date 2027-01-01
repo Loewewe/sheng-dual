@@ -268,7 +268,7 @@ class ShengBacklight : public IOService {
     IOWorkLoop *loop = nullptr;
     IOTimerEventSource *fade = nullptr, *tick = nullptr, *attachTimer = nullptr, *request = nullptr, *lid = nullptr, *wake = nullptr;
     IOInterruptEventSource *inbox = nullptr;
-    uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0;
+    uint32_t level = 0, from = 0, to = 0, target = 0, attachTries = 0, publishedLevel = 0xffffffffu;
     uint64_t start = 0, period = 0;
     bool irqMode = false, published = false, blEnGate = true;
     static uint64_t now() {return mach_absolute_time();}
@@ -633,6 +633,9 @@ class ShengBacklight : public IOService {
         return kIOReturnSuccess;
     }
     void publish(uint32_t value) {
+        // CoreBrightness can send the same target repeatedly; republishing an identical IODisplayParameters
+        // dictionary only wakes its IORegistry observers.
+        if (__atomic_load_n(&publishedLevel, __ATOMIC_ACQUIRE) == value) return;
         OSDictionary *brightness = OSDictionary::withCapacity(3), *milliNits = OSDictionary::withCapacity(3), *parameters = OSDictionary::withCapacity(2);
         OSNumber *min = OSNumber::withNumber(0ULL, 32), *max = OSNumber::withNumber(kMaxLevel, 32), *current = OSNumber::withNumber(value, 32);
         OSNumber *minMilli = OSNumber::withNumber(
@@ -650,6 +653,7 @@ class ShengBacklight : public IOService {
             // BrightnessControl takes the nits range and the current nits from here on iPadOS 27.
             parameters->setObject("BrightnessMilliNits", milliNits);
             setProperty("IODisplayParameters", parameters);
+            __atomic_store_n(&publishedLevel, value, __ATOMIC_RELEASE);
         }
         OSSafeReleaseNULL(min); OSSafeReleaseNULL(max); OSSafeReleaseNULL(current); OSSafeReleaseNULL(minMilli); OSSafeReleaseNULL(maxMilli);
         OSSafeReleaseNULL(currentMilli); OSSafeReleaseNULL(brightness); OSSafeReleaseNULL(milliNits); OSSafeReleaseNULL(parameters);
