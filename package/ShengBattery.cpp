@@ -106,7 +106,7 @@ volatile uint32_t gPanReenablePending = 0;
 uint64_t gLatchedPenMac = 0;
 constexpr uint32_t kRequestMs = 2000, kRefreshMs = 60000, kRefreshChgMs = 10000, kRefreshChgLowSocMs = 8000,
                    kRefreshChgOffMs = 20000, kSlowEvery = 10, kRing = 16, kMessage = 560,
-                   kDefaultUcsiDelayMs = 100, kPanInitialDelayMs = 20, kPanRetryDelayMs = 1000,
+                   kDefaultUcsiDelayMs = 1500, kUcsiMinCycleSettleMs = 250, kPanInitialDelayMs = 20, kPanRetryDelayMs = 1000,
                    kPanMaxAttempts = 5, kDpRoleSwapDelayMs = 1500, kDpRoleSwapRetryMs = 500,
                    kDpRoleSwapMaxRetries = 16;
 constexpr uint64_t kSpmiCore = 0xc400000, kSpmiObs = 0xc440000, kSpmiChn = 0xc500000, kSpmiCnfg = 0xc42d000;
@@ -166,10 +166,13 @@ class ShengBattery : public IOPMPowerSource {
     IOTimerEventSource *panTimer = nullptr;
     IOTimerEventSource *dpSwapTimer = nullptr;
     uint8_t ucsiOut[kMessage];
-    // Brief delay before UCSI start (default 100 ms, overridable via ucsi-delay in seconds) so
-    // ALTMODE_PAN_EN (20 ms, matching altmode-glink.c) goes out ahead of UCSI PPM_RESET.
+    // Without ucsi-delay, PPM_RESET waits for the first undisturbed battery-manager cycle
+    // (>= 250 ms, bounded at 1500 ms) so owner 32779 does not collide with ADSP cold-start
+    // latching the bootloader-handed-off PD/PPS contract. ucsi-delay keeps the old override.
     uint32_t ucsiDelayMs = kDefaultUcsiDelayMs;
+    bool ucsiExplicitDelay = false;
     bool ucsiPending = false;
+    uint64_t channelUpMs = 0;
     bool panAcked = false;
     uint32_t panAttempts = 0;
     // PD-Source single-cable USB-C DP monitors attach as Power Sink + Data UFP (partner=DFP).
@@ -260,9 +263,15 @@ class ShengBattery : public IOPMPowerSource {
         if (!qcom_ucsi_connection || !qcom_ucsi_connection(&generation, &status)) return false;
         const uint64_t now = chargeNowMs();
         if (!cableKnown || generation != cableGeneration) {
+            // Keep a boot-cable authentication started through battmgr alive across UCSI's first
+            // status handoff; later generation changes still reconnect.
+            const bool keepBootAuth = !cableKnown && auth.online &&
+                                      ((status >> 19) & 1u) != 0u && ((status >> 20) & 1u) == 0u;
             cableKnown = true; cableGeneration = generation; usbDisconnected = false;
-            sheng_charge_auth_reconnect(&auth, now);
-            authTimer->cancelTimeout();
+            if (!keepBootAuth) {
+                sheng_charge_auth_reconnect(&auth, now);
+                authTimer->cancelTimeout();
+            }
             sheng_battmgr_refresh(&bm, 1);
         }
         const int connected = ((status >> 19) & 1) && !usbDisconnected;
@@ -364,6 +373,24 @@ class ShengBattery : public IOPMPowerSource {
     void ucsiSend(uint32_t n) {
         if (n) sheng_adsp_send(channel, ucsiOut, n);
         if (qcom_ucsi_polling && qcom_ucsi_polling()) ucsiTimer->setTimeoutMS(20);
+    }
+    void maybeStartUcsi(bool firstCycleDone) {
+        if (!wasUp || !ucsiPending || !qcom_ucsi_start || ucsiExplicitDelay) return;
+        const uint64_t now = chargeNowMs();
+        const uint64_t elapsed = now >= channelUpMs ? (now - channelUpMs) : 0;
+        uint32_t rem = 0;
+        if (firstCycleDone) {
+            if (elapsed < kUcsiMinCycleSettleMs) rem = (uint32_t)(kUcsiMinCycleSettleMs - elapsed);
+        } else if (elapsed < ucsiDelayMs) {
+            rem = (uint32_t)(ucsiDelayMs - elapsed);
+        }
+        if (!rem) {
+            ucsiPending = false;
+            ucsiTimer->cancelTimeout();
+            ucsiSend(qcom_ucsi_start(ucsiOut));
+        } else {
+            ucsiTimer->setTimeoutMS(rem);
+        }
     }
     static void ucsiTick(OSObject *owner, IOTimerEventSource *) {
         ShengBattery *self = OSDynamicCast(ShengBattery, owner);
@@ -974,6 +1001,7 @@ class ShengBattery : public IOPMPowerSource {
     void handle(int result) {
         if (result == BmCycleDone) {
             publish();
+            maybeStartUcsi(true);
             if (!observeCable() && (bm.valid >> BmUsbOnline) & 1) {
                 int type = (bm.valid >> BmUsbAdapter) & 1 ? bm.value[BmUsbAdapter] : 0;
                 if (!type && (bm.valid >> BmUsbType) & 1) type = bm.value[BmUsbType];
@@ -1041,6 +1069,7 @@ class ShengBattery : public IOPMPowerSource {
                     self->panAttempts = 0;
                     self->panTimer->setTimeoutMS(kPanInitialDelayMs);
                 }
+                self->channelUpMs = chargeNowMs();
                 if (qcom_ucsi_start && self->ucsiDelayMs) {self->ucsiPending = true; self->ucsiTimer->setTimeoutMS(self->ucsiDelayMs);}
                 else if (qcom_ucsi_start) self->ucsiSend(qcom_ucsi_start(self->ucsiOut));
                 sheng_battmgr_refresh(&self->bm, 1);
@@ -1240,7 +1269,10 @@ public:
         if (PE_parse_boot_argn("usb-sdp-ma", &ma, sizeof ma)) bm.sdp_limit_ua = ma > 3000 ? 3000000u : ma * 1000u;
         sdpLimit = bm.sdp_limit_ua;
         uint32_t delay = 0;
-        if (PE_parse_boot_argn("ucsi-delay", &delay, sizeof delay)) ucsiDelayMs = delay > 600 ? 600000u : delay * 1000u;
+        if (PE_parse_boot_argn("ucsi-delay", &delay, sizeof delay)) {
+            ucsiDelayMs = delay > 600 ? 600000u : delay * 1000u;
+            ucsiExplicitDelay = true;
+        }
         static const char kArgDpUor[] SHENG_BAT_DC = "dp-uor";
         uint32_t dpUor = 1;
         PE_parse_boot_argn(kArgDpUor, &dpUor, sizeof dpUor);
