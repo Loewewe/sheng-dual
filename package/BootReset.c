@@ -51,6 +51,7 @@ static uint64_t psci(uint64_t fid, uint64_t a1) {
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 static int platform_off_available, platform_reset_available;
+static unsigned wdt_pinging;   // 1 while wdt_thread pings
 void boot_reset_watchdog_stop(void);
 static void boot_reset_clear_bootloader(void);
 static int platform_power_invoke(uint32_t fid) {
@@ -71,6 +72,8 @@ static int platform_halt_restart(unsigned type) {
     // inherited Gunyah watchdog would reset the SoC about 30 s later instead of staying off.
     // Stop our pings first, then verify the timer really reports disabled and retry once if not.
     boot_reset_watchdog_stop();
+    // Let the pinger leave its loop before touching the control register, so no PING races the disable.
+    for (unsigned i = 0; i < 100 && __atomic_load_n(&wdt_pinging, __ATOMIC_ACQUIRE); ++i) IODelay(1000);
     uint64_t state = 0, since = 0, after = 0;
     const int64_t status = (int64_t)smc2_status(BR_WDT_STATUS, &state, &since);
     if (status == 0 && (state & 1u)) {
@@ -84,8 +87,8 @@ static int platform_halt_restart(unsigned type) {
             (long long)status, (unsigned long long)state, (unsigned long long)since, (long long)wdt,
             (long long)check, (unsigned long long)after);
     } else {
-      IOLog("[power] shutdown watchdog status=%lld state=%llx (not enabled)\n",
-            (long long)status, (unsigned long long)state);
+      IOLog("[power] shutdown watchdog status=%lld state=%llx pinging=%u (not enabled)\n",
+            (long long)status, (unsigned long long)state, wdt_pinging);
     }
   }
   return boot_power_dispatch(type, platform_off_available, platform_reset_available,
@@ -208,7 +211,6 @@ _Static_assert(BR_WDT_TIMEOUT_MS <= 32000, "Gunyah watchdog timeout exceeds the 
 volatile int32_t boot_reset_wdt_stats[4];   // [0] status call result, [1] set-time result, [2] enable result, [3] pings sent
 static uint32_t wdt_deadline;
 static unsigned wdt_stopped;
-static unsigned wdt_pinging;   // 1 while wdt_thread pings
 void boot_reset_watchdog_stop(void) {
   __atomic_store_n(&wdt_stopped, 1, __ATOMIC_RELEASE);
 }

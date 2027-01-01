@@ -184,6 +184,8 @@ SYSCTL_PROC(_kern, OID_AUTO, unixnu_fairplay_diag, CTLTYPE_STRING | CTLFLAG_RD |
 extern _Bool native_aks_state_enabled(void) __attribute__((weak_import));
 extern uint32_t native_aks_lock_state(void) __attribute__((weak_import));
 extern int native_aks_per_user_not_found(void) __attribute__((weak_import));
+extern void native_aks_query_keybag_state(bool *, bool *, uint32_t *, uint32_t *) __attribute__((weak_import));
+extern void native_aks_bio_diag(uint32_t *) __attribute__((weak_import));
 extern volatile uint32_t native_keyevents_stage __attribute__((weak_import));
 extern volatile uint32_t native_keyevents_refused_opens __attribute__((weak_import));
 extern volatile uint32_t native_aks_opens __attribute__((weak_import));
@@ -208,6 +210,26 @@ static int unixnu_aks_diag SYSCTL_HANDLER_ARGS {
     diag->stage = SHENG_FAIRPLAY_LOAD(native_keyevents_stage);
     diag->lock_state = &native_aks_lock_state ? native_aks_lock_state() : 0u;
     diag->per_user_not_found = &native_aks_per_user_not_found ? (uint32_t)(native_aks_per_user_not_found() > 0) : 0u;
+    if (&native_aks_query_keybag_state) {
+      bool hasPasscode = false, locked = false;
+      uint32_t failed = 0, blocked = 0;
+      native_aks_query_keybag_state(&hasPasscode, &locked, &failed, &blocked);
+      diag->keybag_has_passcode = hasPasscode ? 1u : 0u;
+      diag->keybag_locked = locked ? 1u : 0u;
+      diag->keybag_failed = failed;
+      diag->keybag_blocked_sec = blocked;
+    }
+    if (&native_aks_bio_diag) {
+      uint32_t bio[7] = {0};
+      native_aks_bio_diag(bio);
+      diag->keybag_initialized = bio[0];
+      diag->keybag_corrupted = bio[1];
+      if (!diag->keybag_has_passcode) diag->keybag_has_passcode = bio[2];
+      diag->keybag_can_bio_unlock = bio[3];
+      diag->keybag_soft_locked = bio[4];
+      diag->bio_unlock_valid = bio[5];
+      diag->bio_unlock_remaining = bio[6];
+    }
     diag->opens = SHENG_FAIRPLAY_LOAD(native_aks_opens);
     diag->refused_opens = SHENG_FAIRPLAY_LOAD(native_keyevents_refused_opens);
     diag->calls = SHENG_FAIRPLAY_LOAD(native_aks_calls);

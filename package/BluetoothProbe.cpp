@@ -371,7 +371,7 @@ static const qbt_stylus_adv_profile kShengStylusAdvProfiles[] = {
     /* [0] Xiaomi Focus Pen (M80p & Pro revisions) — matched by raw name prefix or docked MAC */
     {
         "Xiaomi Focus Pen",
-        0x03c2u,
+        0x03c7u,
         0x1812u,
         0x06u,
         QBT_STYLUS_ADDR_TYPE_ANY,
@@ -442,18 +442,20 @@ int powerOn() {
 int powerOff() {
     if(!bt.powered)return 0;
     qbt_set_service(bt.core,false);bt.service=false;
-    int e=0;
+    int graceful=0;
     if(bt.geni.state!=QBT_GENI_OFF) {
-        if(bt.gated){int resumed=clockVote(nullptr,true);if(!e)e=resumed;}
-        if(bt.clocked){int shutdown=qbt_shutdown(bt.core);if(!e)e=shutdown;}
+        if(bt.gated){int resumed=clockVote(nullptr,true);if(!graceful)graceful=resumed;}
+        if(bt.clocked){int shutdown=qbt_shutdown(bt.core);if(!graceful)graceful=shutdown;}
     }
-    if(bt.clocked && bt.geni.state!=QBT_GENI_OFF){int stopped=quiesce();if(!e)e=stopped;}
+    if(bt.clocked && bt.geni.state!=QBT_GENI_OFF){int stopped=quiesce();if(!graceful)graceful=stopped;}
     irqMask(nullptr,true);disarmRxWake();pin(kBtEnable,kBtEnableCfg,0);IOSleep(100);
-    int retired=bt.clocked?stopEngine():0;if(!e)e=retired;
+    int retired=bt.clocked?stopEngine():0;
+    if(!graceful && retired)graceful=retired;
     if(!retired)bt.gated=serialClock(false);
     bt.powered=false;__atomic_store_n(&bt.rx_wake,0u,__ATOMIC_RELEASE);
-    int released=sheng_wcn_power_put(SHENG_WCN_BLUETOOTH);if(!e)e=-released;
-    return e;
+    int released=sheng_wcn_power_put(SHENG_WCN_BLUETOOTH);
+    if(graceful)printf("[bluetooth] power-off graceful=%d (hard power-down completed)\n",graceful);
+    return released?-released:0;
 }
 int requestPower(void *,bool enabled) {
     uint32_t expected=0;

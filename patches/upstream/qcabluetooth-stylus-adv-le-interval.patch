@@ -590,17 +590,20 @@ index 67c3e70..7017709 100644
      int power_result;
      char firmware[64];
      uint64_t rx_dropped;
-@@ -168,6 +169,25 @@ static int bt_tty_power_on(void)
+@@ -168,6 +169,28 @@ static int bt_tty_power_on(void)
      return error?error:result;
  }
- 
+
 +/* BlueTool's deepsleep script stops the controller while bluetoothd keeps the serial link. Keep boot at 0
 + * (soft_off) so the link looks asleep rather than failed; a later write or boot request powers it back on. */
 +static int bt_tty_power_off(void)
 +{
 +    int error=0,result;
 +    lck_mtx_lock(&bt_tty_lock);
-+    if(bt_tty.power_pending || !bt_ops.power){lck_mtx_unlock(&bt_tty_lock);return EBUSY;}
++    if(!bt_ops.power){lck_mtx_unlock(&bt_tty_lock);return EBUSY;}
++    struct timespec wait={30,0};
++    while(bt_tty.power_pending && !error)error=msleep(&bt_tty.power_pending,&bt_tty_lock,PZERO|PCATCH,"btpower",&wait);
++    if(error){lck_mtx_unlock(&bt_tty_lock);return error;}
 +    bt_tty.soft_off=true;
 +    bt_tty.power_pending=true;bt_tty.power_result=EINPROGRESS;
 +    lck_mtx_unlock(&bt_tty_lock);
@@ -616,7 +619,7 @@ index 67c3e70..7017709 100644
  /* The serial device. One client at a time, as the daemon asks with TIOCEXCL. */
  static int bt_tty_open(dev_t dev __unused,int flags __unused,int devtype __unused,struct proc *p)
  {
-@@ -247,6 +267,12 @@ static int bt_tty_write(dev_t dev __unused,struct uio *uio,int ioflag)
+@@ -247,6 +270,12 @@ static int bt_tty_write(dev_t dev __unused,struct uio *uio,int ioflag)
      while(uio_resid(uio)>0 && !error) {
          uint32_t n=(uint32_t)MIN((user_ssize_t)sizeof(chunk),uio_resid(uio));
          lck_mtx_lock(&bt_tty_lock);
@@ -629,7 +632,7 @@ index 67c3e70..7017709 100644
          /* Whole chunks only, so a failed wait leaves the client's data untouched. */
          while(!(error=bt_tty_io_status()) && n>BT_TTY_FIFO-bt_tty.tx_len) {
              if(ioflag&IO_NDELAY){error=EAGAIN;break;}
-@@ -379,6 +405,17 @@ static int bt_tty_power_on_sysctl SYSCTL_HANDLER_ARGS
+@@ -379,6 +408,17 @@ static int bt_tty_power_on_sysctl SYSCTL_HANDLER_ARGS
      return SYSCTL_OUT(req,&result,sizeof(result));
  }
  SYSCTL_PROC(_kern,OID_AUTO,qbt_power_on,CTLTYPE_INT|CTLFLAG_RD|CTLFLAG_LOCKED,NULL,0,bt_tty_power_on_sysctl,"I","WCN7850 startup request");
@@ -647,7 +650,7 @@ index 67c3e70..7017709 100644
  
  int qbt_transport_init(const struct qbt_transport_ops *ops)
  {
-@@ -402,8 +439,12 @@ void qbt_transport_power_result(bool enabled,int error,const char *firmware,uint
+@@ -402,8 +442,12 @@ void qbt_transport_power_result(bool enabled,int error,const char *firmware,uint
      (void)bt_tty_make_node();
      lck_mtx_lock(&bt_tty_lock);
      if(firmware) strlcpy(bt_tty.firmware,firmware,sizeof(bt_tty.firmware));

@@ -58,7 +58,9 @@ int main(void) {
     /* Empty / missing state formats cleanly with "none". */
     size_t n = sheng_aks_diag_text(NULL, out, sizeof(out));
     const char *empty_expected =
-        "enabled=0 stage=0 lock_state=0 per_user_not_found=0 opens=0 refused_opens=0 "
+        "enabled=0 stage=0 lock_state=0 per_user_not_found=0 keybag_init=0 keybag_corrupt=0 "
+        "keybag_has_passcode=0 keybag_locked=0 keybag_failed=0 keybag_blocked=0 keybag_can_bio=0 "
+        "soft_locked=0 bio_unlock=0 bio_remaining=0 opens=0 refused_opens=0 "
         "calls=0 user_calls=0 overflow_calls=0 last_overflow_sel=0x0\n"
         "selectors: none\n"
         "recent: none\n";
@@ -72,6 +74,16 @@ int main(void) {
     sample.stage = 3;
     sample.lock_state = 3;
     sample.per_user_not_found = 1;
+    sample.keybag_initialized = 1;
+    sample.keybag_corrupted = 0;
+    sample.keybag_has_passcode = 1;
+    sample.keybag_locked = 1;
+    sample.keybag_failed = 2;
+    sample.keybag_blocked_sec = 30;
+    sample.keybag_can_bio_unlock = 0;
+    sample.keybag_soft_locked = 1;
+    sample.bio_unlock_valid = 0;
+    sample.bio_unlock_remaining = 0;
     sample.opens = 5;
     sample.refused_opens = 0;
     sample.calls = 15;
@@ -91,7 +103,9 @@ int main(void) {
 
     n = sheng_aks_diag_text(&sample, out, sizeof(out));
     const char *sample_expected =
-        "enabled=1 stage=3 lock_state=3 per_user_not_found=1 opens=5 refused_opens=0 "
+        "enabled=1 stage=3 lock_state=3 per_user_not_found=1 keybag_init=1 keybag_corrupt=0 "
+        "keybag_has_passcode=1 keybag_locked=1 keybag_failed=2 keybag_blocked=30 keybag_can_bio=0 "
+        "soft_locked=1 bio_unlock=0 bio_remaining=0 opens=5 refused_opens=0 "
         "calls=15 user_calls=3 overflow_calls=1 last_overflow_sel=0x3e8\n"
         "selectors: 0:5:0x0 10:6:0x0 17:3:0xe00002f0/u2:0xe00002f0 42:1:0xe00002c7/u1:0xe00002c7\n"
         "recent: 1:pid=312:sel=0:in=none:rc=0x0 2:pid=418:sel=17:in=-3:rc=0x0 3:pid=418:sel=17:in=-501:rc=0xe00002f0\n";

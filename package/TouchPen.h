@@ -16,7 +16,7 @@ constexpr unsigned planeBytes = 480 * 2;
 constexpr int shortMax = 20319;
 constexpr int longMax = 30479;
 constexpr int pressureMax = 8191;
-constexpr int defaultDecodeMin = 260;
+constexpr int defaultDecodeMin = 120;
 constexpr int minDecodeMin = 60;
 constexpr int maxDecodeMin = 1000;
 constexpr unsigned inRange = 1, tip = 2, barrel = 4, secondBarrel = 8;
