@@ -20,6 +20,8 @@ REQUIRED_BATTERY_TOKENS = (
     'sheng_battmgr_set_fcc_ua',
     'sheng_battery_thermal_bypass_step_v2',
     'charge-thermal',
+    'charge-relax',
+    'normalRelaxEnabled',
     'chargeThermalTimer',
     'kIOMessageSystemWillSleep',
 )

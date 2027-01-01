@@ -374,6 +374,63 @@ static void test_sic_bat_pid_all_profiles_and_jeita(void) {
     CHECK(out.usb_hot == 0u && out.fcc_ua == 22000000u);
 }
 
+static void test_normal_relax(void) {
+    /* Screen-on relaxed mode lowers NORMAL monitor levels and caps requested FCC at 8 A
+     * while leaving CHG-ONLY, JEITA and USB backstops unchanged. */
+    static const int32_t expected_lvl[12] = { 3, 4, 4, 5, 6, 7, 7, 8, 10, 12, 14, 15 };
+    ShengChargeThermal st;
+    ShengCtInput in = {};
+    ShengCtOutput out = {};
+    sheng_ct_init(&st);
+    in.external = 1u;
+    in.dt_ms = 2000u;
+    in.max_level = 15u;
+    in.normal_relax = 1u;
+
+    in.battery_mc = 32000;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.thermal_level == 0u && out.fcc_ua == SHENG_CT_NORMAL_RELAX_FCC_UA);
+
+    for (unsigned i = 0; i < SHENG_CT_MONITOR_LEVELS; ++i) {
+        in.battery_mc = kShengCtMonitorBat[i].trig_mc;
+        sheng_ct_step(&st, &in, &out);
+        CHECK((int32_t)out.thermal_level == expected_lvl[i]);
+        CHECK(out.fcc_ua <= SHENG_CT_NORMAL_RELAX_FCC_UA);
+    }
+
+    /* JEITA raw battery backstop still forces the official hot levels and FCC caps. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u; in.normal_relax = 1u;
+    in.board_valid = 1u; in.battery_mc = 45000;
+    in.quiet_mc = 30000; in.cpu_mc = 30000; in.wifi_mc = 40000; in.charger0_mc = 30000;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.virtual_mc < 35000);
+    CHECK(out.jeita_tier == 1u && out.fcc_ua <= 1000000u && out.thermal_level >= 14u);
+    in.battery_mc = 46000;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.jeita_tier == 2u && out.fcc_ua <= 500000u && out.thermal_level == 15u);
+    in.battery_mc = 47000;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.jeita_tier == 3u && out.fcc_ua == 300000u && out.thermal_level == 15u);
+
+    /* USB NTC backstop still caps FCC at 1 A. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u; in.normal_relax = 1u;
+    in.battery_mc = 30000; in.usb_valid = 1u; in.usb_mc = 60500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.usb_hot == 1u && out.fcc_ua <= 1000000u);
+
+    /* CHG-ONLY (screen off) keeps its official 18 A allowance. */
+    sheng_ct_init(&st);
+    in = (ShengCtInput){};
+    in.external = 1u; in.dt_ms = 2000u; in.max_level = 15u; in.normal_relax = 1u;
+    in.panel_off = 1u; in.battery_mc = 33500;
+    sheng_ct_step(&st, &in, &out);
+    CHECK(out.profile == SHENG_CT_PROFILE_CHG_ONLY && out.thermal_level == 0u && out.fcc_ua == 18000000u);
+}
+
 static uint32_t le32_u(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
@@ -466,6 +523,7 @@ int main(void) {
     test_virtual_sensor_and_glitch_filter();
     test_monitor_bat_all_12_steps();
     test_sic_bat_pid_all_profiles_and_jeita();
+    test_normal_relax();
     test_battmgr_op_battery_set();
     test_thermal_bypass_v2();
     printf("PASS %u charge-thermal checks\n", g_checks);

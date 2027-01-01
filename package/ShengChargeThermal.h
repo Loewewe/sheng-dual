@@ -33,6 +33,7 @@ enum {
     SHENG_CT_FCC_MIN_UA          = 300000u,
     SHENG_CT_FCC_QUANT_UA        = 100000u, /* 100 mA quantization step */
     SHENG_CT_FCC_DEADBAND_UA     = 200000u, /* 200 mA deadband to prevent GLINK chatter */
+    SHENG_CT_NORMAL_RELAX_FCC_UA = 8000000u, /* screen-on relaxed mode stays at or below 8 A */
     SHENG_CT_GLITCH_DELTA_MC     = 10001,   /* reject >= 10.001 C jump up to 2 consecutive ticks */
     SHENG_CT_GLITCH_MAX_SKIPS    = 2u,
     SHENG_CT_TGAME_GPU_ENTER_PM  = 450u,
@@ -79,6 +80,7 @@ typedef struct {
     uint8_t usb_valid;     /* 1 when usb_mc is valid */
     uint8_t external;      /* 1 when external power is connected */
     uint8_t panel_off;     /* 1 when display panel is off */
+    uint8_t normal_relax;  /* 1 enables conservative screen-on level map and FCC ceiling */
     uint32_t gpu_busy_pm;  /* 0..1000 GPU busy per-mille */
     uint32_t dt_ms;        /* elapsed ms since previous step */
     uint32_t max_level;    /* ADSP BATT_CHG_CTRL_LIM_MAX (clamped to <= 15) */
@@ -130,6 +132,13 @@ static const ShengCtMonitorStep kShengCtMonitorBat[SHENG_CT_MONITOR_LEVELS] SHEN
     { 43000, 42000, 1400u },
     { 44500, 43000, 1400u },
     { 45000, 44500, 1500u },
+};
+
+/* Screen-on relaxed level map for the same 12 hysteresis steps. It lowers only the
+ * middle of the thermal-normal.conf table; the hot end keeps the official 14/15 levels
+ * and JEITA/USB backstops still override everything. */
+static const uint8_t kShengCtMonitorRelaxLevels[SHENG_CT_MONITOR_LEVELS] SHENG_CT_RO_CONST = {
+    3u, 4u, 4u, 5u, 6u, 7u, 7u, 8u, 10u, 12u, 14u, 15u
 };
 
 /* Official sheng [SIC-BAT] table (thermal-normal.conf, 9 tiers). */
@@ -360,6 +369,7 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
     if (mon_idx >= 0 && st->profile == SHENG_CT_PROFILE_NORMAL) {
         /* thermal-normal.conf encodes screen-on level as target / 100. */
         level = (uint32_t)(kShengCtMonitorBat[mon_idx].target / 100u);
+        if (in->normal_relax) level = (uint32_t)kShengCtMonitorRelaxLevels[mon_idx];
     }
     /* CHG-ONLY (screen off) decodes target % 100 == 0; TGAME has no MONITOR-BAT section -> level 0. */
 
@@ -421,6 +431,10 @@ static inline void sheng_ct_step(ShengChargeThermal *st, const ShengCtInput *in,
     }
 
     uint32_t eff_fcc = st->sic_fcc_ua;
+    if (st->profile == SHENG_CT_PROFILE_NORMAL && in->normal_relax &&
+        eff_fcc > SHENG_CT_NORMAL_RELAX_FCC_UA) {
+        eff_fcc = SHENG_CT_NORMAL_RELAX_FCC_UA;
+    }
     if (st->jeita_tier >= 3u) {
         if (eff_fcc > 300000u) eff_fcc = 300000u;
         if (st->profile == SHENG_CT_PROFILE_NORMAL && level < 15u) level = 15u;

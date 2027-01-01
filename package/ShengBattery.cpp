@@ -137,7 +137,7 @@ class ShengBattery : public IOPMPowerSource {
     bool serialPublished = false, lastChargeFaulted = false, thermalBypassEnabled = true;
     uint8_t lastSmartChgMode = 0, lastSmartChgPct = 0;
     ShengBatteryThermalBypass thermalBypassState = {};
-    bool chargeThermalEnabled = true, adc5Probed = false, chargeThermalArmed = false, systemSleeping = false;
+    bool chargeThermalEnabled = true, normalRelaxEnabled = false, adc5Probed = false, chargeThermalArmed = false, systemSleeping = false;
     uint8_t adc5ProbeCode = 0;
     IOMemoryMap *adc5ObsMap = nullptr, *adc5WrMap = nullptr;
     struct sheng_adc5_dev adc5Dev = {};
@@ -509,6 +509,7 @@ class ShengBattery : public IOPMPowerSource {
         in.usb_mc = SHENG_CT_TEMP_NONE;
         in.external = externalConnected ? 1u : 0u;
         in.dt_ms = dtMs;
+        in.normal_relax = normalRelaxEnabled ? 1u : 0u;
         in.max_level = sheng_battmgr_thermal_level_max(&bm);
 
         if (externalConnected) {
@@ -1122,6 +1123,10 @@ public:
         uint32_t chargeThermalArg = 1;
         PE_parse_boot_argn(kArgChargeThermal, &chargeThermalArg, sizeof chargeThermalArg);
         chargeThermalEnabled = chargeThermalArg != 0;
+        static const char kArgNormalRelax[] SHENG_BAT_DC = "charge-relax";
+        uint32_t normalRelax = 0;
+        PE_parse_boot_argn(kArgNormalRelax, &normalRelax, sizeof normalRelax);
+        normalRelaxEnabled = normalRelax != 0;
         sheng_charge_auth_init(&auth, chargeAuthEnabled ? &kChargeCrypto : nullptr);
         uint32_t ma = 0;
         if (PE_parse_boot_argn("usb-sdp-ma", &ma, sizeof ma)) bm.sdp_limit_ua = ma > 3000 ? 3000000u : ma * 1000u;
