@@ -186,6 +186,8 @@ extern uint32_t native_aks_lock_state(void) __attribute__((weak_import));
 extern int native_aks_per_user_not_found(void) __attribute__((weak_import));
 extern void native_aks_query_keybag_state(bool *, bool *, uint32_t *, uint32_t *) __attribute__((weak_import));
 extern void native_aks_bio_diag(uint32_t *) __attribute__((weak_import));
+extern void native_aks_identity_diag(uint32_t *) __attribute__((weak_import));
+extern void native_aks_attempt_diag(uint32_t *) __attribute__((weak_import));
 extern volatile uint32_t native_keyevents_stage __attribute__((weak_import));
 extern volatile uint32_t native_keyevents_refused_opens __attribute__((weak_import));
 extern volatile uint32_t native_aks_opens __attribute__((weak_import));
@@ -220,7 +222,7 @@ static int unixnu_aks_diag SYSCTL_HANDLER_ARGS {
       diag->keybag_blocked_sec = blocked;
     }
     if (&native_aks_bio_diag) {
-      uint32_t bio[7] = {0};
+      uint32_t bio[12] = {0};
       native_aks_bio_diag(bio);
       diag->keybag_initialized = bio[0];
       diag->keybag_corrupted = bio[1];
@@ -229,7 +231,20 @@ static int unixnu_aks_diag SYSCTL_HANDLER_ARGS {
       diag->keybag_soft_locked = bio[4];
       diag->bio_unlock_valid = bio[5];
       diag->bio_unlock_remaining = bio[6];
+      diag->keybag_has_users = bio[7];
+      diag->keybag_keeps_v1 = bio[8];
+      diag->keybag_generation = bio[9];
+      diag->keybag_entries = bio[10];
+      diag->keybag_pending_entries = bio[11];
     }
+    if (&native_aks_identity_diag) {
+      uint32_t id[3] = {0};
+      native_aks_identity_diag(id);
+      diag->identity_source = id[0];
+      diag->identity_mode = id[1];
+      diag->identity_error = id[2];
+    }
+    if (&native_aks_attempt_diag) native_aks_attempt_diag(&diag->attempts[0][0]);
     diag->opens = SHENG_FAIRPLAY_LOAD(native_aks_opens);
     diag->refused_opens = SHENG_FAIRPLAY_LOAD(native_keyevents_refused_opens);
     diag->calls = SHENG_FAIRPLAY_LOAD(native_aks_calls);
@@ -270,6 +285,12 @@ static int unixnu_aks_diag SYSCTL_HANDLER_ARGS {
 static const char d_aks_diag[] BDE_DC = "AppleKeyStoreState selector, per-user handle and recent-call telemetry";
 SYSCTL_PROC(_kern, OID_AUTO, unixnu_aks_diag, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_aks_diag, "A",
             d_aks_diag);
+
+// Root-only keybag passcodes of the macOS accounts, for scripts/macos-local-user.sh (AksUsersExport.h).
+#include "AksUsersExport.h"
+static const char d_aks_users[] BDE_DC = "Keybag passcodes of the macOS users (AksUsersExport.h)";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_aks_users, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, unixnu_aks_users, "A",
+            d_aks_users);
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 // Device-tree properties asked for by name and not found (the XNU patch iokit-dt-property-miss-report.patch records the

@@ -38,6 +38,14 @@ struct sheng_aks_diag {
     uint32_t keybag_soft_locked;
     uint32_t bio_unlock_valid;
     uint32_t bio_unlock_remaining;
+    uint32_t keybag_has_users;
+    uint32_t keybag_keeps_v1;
+    uint32_t keybag_generation;
+    uint32_t keybag_entries;
+    uint32_t keybag_pending_entries;
+    uint32_t identity_source;
+    uint32_t identity_mode;
+    uint32_t identity_error;
     uint32_t opens;
     uint32_t refused_opens;
     uint32_t calls;
@@ -50,6 +58,8 @@ struct sheng_aks_diag {
     int32_t last_user_rc[SHENG_AKS_DIAG_SELECTORS];
     uint32_t ring_seq;
     struct sheng_aks_ring_entry ring[SHENG_AKS_DIAG_RING];
+    /* Last passcode attempts (selectors 9, 15, 42): 8 records of 16 words, see native_aks_attempt_diag. */
+    uint32_t attempts[8][16];
 };
 
 static inline void sheng_aks_diag_puts(char *out, size_t limit, size_t *at, const char *s)
@@ -148,6 +158,22 @@ static inline size_t sheng_aks_diag_text(
     sheng_aks_diag_putu(out, limit, &at, d->bio_unlock_valid);
     sheng_aks_diag_puts(out, limit, &at, " bio_remaining=");
     sheng_aks_diag_putu(out, limit, &at, d->bio_unlock_remaining);
+    sheng_aks_diag_puts(out, limit, &at, " keybag_users=");
+    sheng_aks_diag_putu(out, limit, &at, d->keybag_has_users);
+    sheng_aks_diag_puts(out, limit, &at, " keybag_v1=");
+    sheng_aks_diag_putu(out, limit, &at, d->keybag_keeps_v1);
+    sheng_aks_diag_puts(out, limit, &at, " keybag_gen=");
+    sheng_aks_diag_putu(out, limit, &at, d->keybag_generation);
+    sheng_aks_diag_puts(out, limit, &at, " keybag_entries=");
+    sheng_aks_diag_putu(out, limit, &at, d->keybag_entries);
+    sheng_aks_diag_puts(out, limit, &at, "/");
+    sheng_aks_diag_putu(out, limit, &at, d->keybag_pending_entries);
+    sheng_aks_diag_puts(out, limit, &at, " id_src=");
+    sheng_aks_diag_putu(out, limit, &at, d->identity_source);
+    sheng_aks_diag_puts(out, limit, &at, " id_mode=");
+    sheng_aks_diag_putu(out, limit, &at, d->identity_mode);
+    sheng_aks_diag_puts(out, limit, &at, " id_err=");
+    sheng_aks_diag_putu(out, limit, &at, d->identity_error);
     sheng_aks_diag_puts(out, limit, &at, " opens=");
     sheng_aks_diag_putu(out, limit, &at, d->opens);
     sheng_aks_diag_puts(out, limit, &at, " refused_opens=");
@@ -213,6 +239,51 @@ static inline size_t sheng_aks_diag_text(
         sheng_aks_diag_putx(out, limit, &at, (uint32_t)e->rc);
     }
     if (!any_ring) {
+        sheng_aks_diag_puts(out, limit, &at, " none");
+    }
+
+    sheng_aks_diag_puts(out, limit, &at, "\nattempts:");
+    unsigned any_attempt = 0;
+    for (unsigned i = 0; i < 8u; ++i) {
+        const uint32_t *w = d->attempts[i];
+        if (!w[0]) {
+            continue;
+        }
+        any_attempt = 1;
+        sheng_aks_diag_puts(out, limit, &at, " sel=");
+        sheng_aks_diag_putu(out, limit, &at, w[0]);
+        sheng_aks_diag_puts(out, limit, &at, ":kind=");
+        sheng_aks_diag_putu(out, limit, &at, w[1]);
+        sheng_aks_diag_puts(out, limit, &at, ":uid=");
+        sheng_aks_diag_putx(out, limit, &at, w[2]);
+        sheng_aks_diag_puts(out, limit, &at, ":len=");
+        sheng_aks_diag_putu(out, limit, &at, w[3]);
+        sheng_aks_diag_puts(out, limit, &at, ":fl=");
+        sheng_aks_diag_putx(out, limit, &at, w[4]);
+        sheng_aks_diag_puts(out, limit, &at, ":fail=");
+        sheng_aks_diag_putu(out, limit, &at, w[5]);
+        sheng_aks_diag_puts(out, limit, &at, ">");
+        sheng_aks_diag_putu(out, limit, &at, w[6]);
+        sheng_aks_diag_puts(out, limit, &at, ":blk=");
+        sheng_aks_diag_putu(out, limit, &at, w[7]);
+        sheng_aks_diag_puts(out, limit, &at, ">");
+        sheng_aks_diag_putu(out, limit, &at, w[8]);
+        sheng_aks_diag_puts(out, limit, &at, ":rc=");
+        sheng_aks_diag_putx(out, limit, &at, w[9]);
+        sheng_aks_diag_puts(out, limit, &at, ":kdf=");
+        sheng_aks_diag_putu(out, limit, &at, w[10]);
+        sheng_aks_diag_puts(out, limit, &at, "/");
+        sheng_aks_diag_putu(out, limit, &at, w[11]);
+        sheng_aks_diag_puts(out, limit, &at, "/");
+        sheng_aks_diag_putu(out, limit, &at, w[12]);
+        sheng_aks_diag_puts(out, limit, &at, "/");
+        sheng_aks_diag_putu(out, limit, &at, w[13]);
+        sheng_aks_diag_puts(out, limit, &at, ":x=");
+        sheng_aks_diag_putu(out, limit, &at, w[14]);
+        sheng_aks_diag_puts(out, limit, &at, ":gen=");
+        sheng_aks_diag_putu(out, limit, &at, w[15]);
+    }
+    if (!any_attempt) {
         sheng_aks_diag_puts(out, limit, &at, " none");
     }
 

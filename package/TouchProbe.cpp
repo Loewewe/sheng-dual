@@ -754,7 +754,7 @@ extern "C" size_t sheng_pen_diag_format(char *buf, size_t cap) {
     const uint32_t svcEv = &sheng_pen_hid_event_count ? sheng_pen_hid_event_count() : 0u;
     int n = snprintf(buf, cap,
         "mode=%u init=%u m=%u cmd=%d svc=%u ev=%u f1d=%u dec=%u rng=%u tip=%u xy=%d,%d tilt=%d,%d palm=%u "
-        "ble=%u/%u r5=%u len=%u raw=%u r2=%u r2len=%u key=0x%x p=%u pmax=%u dt=%ums "
+        "ble=%u/%u vid=0x%x pid=0x%x r5=%u len=%u raw=%u r2=%u r2len=%u key=0x%x p=%u pmax=%u dt=%ums "
         "str=%d/%d r5hex=%02x%02x%02x%02x%02x%02x%02x%02x rstr=%d/%d dmin=%u",
         mode,
         __atomic_load_n(&gPenDiag.initMode, __ATOMIC_RELAXED),
@@ -770,7 +770,7 @@ extern "C" size_t sheng_pen_diag_format(char *buf, size_t cap) {
         __atomic_load_n(&gPenDiag.tiltX, __ATOMIC_RELAXED),
         __atomic_load_n(&gPenDiag.tiltY, __ATOMIC_RELAXED),
         __atomic_load_n(&gPenDiag.palmDrop, __ATOMIC_RELAXED),
-        ble.seen, ble.attached, ble.r5Count, ble.r5Len, ble.r5LastRaw,
+        ble.seen, ble.attached, ble.vid, ble.pid, ble.r5Count, ble.r5Len, ble.r5LastRaw,
         ble.r2Count, ble.r2Len, ble.lastKey, ble.pressure, ble.pMax, ble.bleDtMs,
         __atomic_load_n(&gPenDiag.tipStr, __ATOMIC_RELAXED),
         __atomic_load_n(&gPenDiag.tipStrPeak, __ATOMIC_RELAXED),

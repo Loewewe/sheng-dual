@@ -274,22 +274,30 @@ static void aks_publish(void) {
 }
 // The identity that keys software wrapping. Optional persistent /private/var/.unixnu-aks-identity-v1 safeguard
 // (aks-data-identity=1 load read-only, =2 load-or-create on the verified Data device); otherwise /chosen/unique-chip-id.
+// Board diagnostics: source 0 none, 1 identity file, 2 unique-chip-id; mode is the boot argument; error is the file loader errno.
+static volatile uint32_t gAksIdentitySource, gAksIdentityMode, gAksIdentityError;
 size_t native_aks_device_id(uint8_t *out, size_t capacity) {
 #ifdef SHENG_HAVE_AKS_IDENTITY_FILE
     static uint8_t cachedFileId[unixnu::aks_identity::kIdentityBytes];
     static bool cachedFileValid = false;
     unsigned fileMode = 0;
-    if (capacity >= unixnu::aks_identity::kIdentityBytes &&
-        PE_parse_boot_argn("aks-data-identity", &fileMode, sizeof(fileMode)) && fileMode >= 1u) {
+    const bool hasFileMode = PE_parse_boot_argn("aks-data-identity", &fileMode, sizeof(fileMode)) != 0;
+    if (hasFileMode) __atomic_store_n(&gAksIdentityMode, fileMode, __ATOMIC_RELAXED);
+    if (capacity >= unixnu::aks_identity::kIdentityBytes && hasFileMode && fileMode >= 1u) {
         if (!cachedFileValid && &native_owner_data_device && &native_owner_data_stage && &native_owner_data_status &&
             native_owner_data_stage >= 4 && native_owner_data_status == 0 && native_owner_data_device != NODEV) {
             uint8_t loaded[unixnu::aks_identity::kIdentityBytes] = {};
-            if (unixnu::aks_identity::loadOrCreateDataIdentity(native_owner_data_device, loaded, fileMode >= 2u) == 0) {
+            const int loadError = unixnu::aks_identity::loadOrCreateDataIdentity(native_owner_data_device, loaded, fileMode >= 2u);
+            if (loadError == 0) {
                 memcpy(cachedFileId, loaded, sizeof(cachedFileId));
                 cachedFileValid = true;
+                __atomic_store_n(&gAksIdentityError, 0u, __ATOMIC_RELAXED);
+            } else {
+                __atomic_store_n(&gAksIdentityError, (uint32_t)loadError, __ATOMIC_RELAXED);
             }
         }
         if (cachedFileValid) {
+            __atomic_store_n(&gAksIdentitySource, 1u, __ATOMIC_RELAXED);
             memcpy(out, cachedFileId, sizeof(cachedFileId));
             return sizeof(cachedFileId);
         }
@@ -305,7 +313,14 @@ size_t native_aks_device_id(uint8_t *out, size_t capacity) {
         if (nonzero) n = id->getLength();
     }
     if (chosen) chosen->release();
+    __atomic_store_n(&gAksIdentitySource, n ? 2u : 0u, __ATOMIC_RELAXED);
     return n;
+}
+extern "C" void native_aks_identity_diag(uint32_t *out) {
+    if (!out) return;
+    out[0] = __atomic_load_n(&gAksIdentitySource, __ATOMIC_RELAXED);
+    out[1] = __atomic_load_n(&gAksIdentityMode, __ATOMIC_RELAXED);
+    out[2] = __atomic_load_n(&gAksIdentityError, __ATOMIC_RELAXED);
 }
 void native_aks_opened(void) {
     __atomic_add_fetch(&native_aks_opens, 1u, __ATOMIC_RELAXED);

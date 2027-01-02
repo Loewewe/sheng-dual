@@ -253,10 +253,56 @@ void native_legacy_vsync_observed(unsigned event,unsigned hz) {
 }
 // What the compositor presents and where each frame goes (NativeLegacyDisplay.cpp native_legacy_formats).
 extern "C" volatile uint32_t native_legacy_formats[10] __attribute__((weak_import));
+// Presented surface frames (validation reason 0): the last 32 acceptances, for the interval statistics in [display].
+static uint64_t presentStamp[32];
+static volatile uint32_t presentStampSeq;
+static void notePresentSurface(void) {
+    const uint32_t seq=__atomic_fetch_add(&presentStampSeq,1u,__ATOMIC_RELAXED)+1u;
+    presentStamp[(seq-1u)&31u]=mach_absolute_time();
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+// Wake confirmation for AppleARMBacklight: its weak hooks are overridden by these strong definitions. A display-on surface frame
+// arms a snapshot of the scanout counters; the next direct flip and its confirmed latch (or a completed copy-path transfer)
+// confirm that the panel is showing frames again, so the backlight can light in about one refresh instead of a blind 600 ms wait.
+extern "C" volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
+extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
+static volatile uint32_t wakeConfirmArmed,wakeConfirmReady,wakeConfirmFlipBase,wakeConfirmLatchBase,wakeConfirmCopyBase,wakeConfirmCopyCount;
+static void noteWakeSurface(bool on) {
+    if(!on) {
+        __atomic_store_n(&wakeConfirmArmed,0u,__ATOMIC_RELEASE);
+        __atomic_store_n(&wakeConfirmReady,0u,__ATOMIC_RELEASE);
+        return;
+    }
+    if(__atomic_load_n(&wakeConfirmArmed,__ATOMIC_ACQUIRE))return;
+    const uint32_t flips=&native_legacy_direct?__atomic_load_n(&native_legacy_direct[0],__ATOMIC_ACQUIRE):0u;
+    const uint32_t latches=&native_legacy_swapstat?__atomic_load_n(&native_legacy_swapstat[10],__ATOMIC_ACQUIRE):0u;
+    __atomic_store_n(&wakeConfirmFlipBase,flips,__ATOMIC_RELEASE);
+    __atomic_store_n(&wakeConfirmLatchBase,latches,__ATOMIC_RELEASE);
+    __atomic_store_n(&wakeConfirmCopyBase,__atomic_load_n(&wakeConfirmCopyCount,__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);
+    __atomic_store_n(&wakeConfirmReady,0u,__ATOMIC_RELEASE);
+    __atomic_store_n(&wakeConfirmArmed,1u,__ATOMIC_RELEASE);
+}
+extern "C" bool native_legacy_display_has_confirmed_cycle_frame(uint32_t, bool allow_copy) {
+    if(!__atomic_load_n(&wakeConfirmArmed,__ATOMIC_ACQUIRE))return false;
+    if(__atomic_load_n(&wakeConfirmReady,__ATOMIC_ACQUIRE))return true;
+    bool done=false;
+    if(&native_legacy_direct && &native_legacy_swapstat) {
+        const uint32_t flips=__atomic_load_n(&native_legacy_direct[0],__ATOMIC_ACQUIRE);
+        const uint32_t latches=__atomic_load_n(&native_legacy_swapstat[10],__ATOMIC_ACQUIRE);
+        done=(uint32_t)(flips-__atomic_load_n(&wakeConfirmFlipBase,__ATOMIC_ACQUIRE))>=1u &&
+             (uint32_t)(latches-__atomic_load_n(&wakeConfirmLatchBase,__ATOMIC_ACQUIRE))>=1u;
+    }
+    if(!done && allow_copy) {
+        const uint32_t copies=__atomic_load_n(&wakeConfirmCopyCount,__ATOMIC_ACQUIRE);
+        done=(uint32_t)(copies-__atomic_load_n(&wakeConfirmCopyBase,__ATOMIC_ACQUIRE))>=1u;
+    }
+    if(done)__atomic_store_n(&wakeConfirmReady,1u,__ATOMIC_RELEASE);
+    return done;
+}
 // The scanout report: the prepare counters, the refresh tick (sent stays 0 while no client asks for vsync messages: the macOS render server
 // paces itself with its own display timer at the published refresh interval), then the formats: swaps accepted as BGRA/compressed BGRA/half
-// float, refused for their format with the last such format, and the frames' paths: fetched by the display pipes, copied by the GPU client
-// (8-bit/half float), converted by the CPU (8-bit/half float).
+// float, refused for their format with the last such format, the frames' paths: fetched by the display pipes, copied by the GPU client
+// (8-bit/half float), converted by the CPU (8-bit/half float), and the intervals of the last presented surface frames.
 extern "C" unsigned native_legacy_prepare_report(char *out,unsigned cap) {
     unsigned at=(unsigned)snprintf(out,cap,"prepare calls=%u failures=%u retried=%u max_attempts=%u waited_ms=%llu vsync hz=%u sent=%llu arms=%llu idle=%llu late=%llu start=%llu refresh=%llu",
         native_legacy_prepare_calls,native_legacy_prepare_failures,native_legacy_prepare_retried,native_legacy_prepare_max_attempts,
@@ -265,6 +311,24 @@ extern "C" unsigned native_legacy_prepare_report(char *out,unsigned cap) {
     if(&native_legacy_formats && at<cap) {
         const volatile uint32_t *f=native_legacy_formats;
         at+=(unsigned)snprintf(out+at,cap-at," fmt %u/%u/%u no %u:%08x direct %u gpu %u/%u cpu %u/%u",f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],f[8],f[9]);
+    }
+    if(at<cap) {
+        const uint32_t seq=__atomic_load_n(&presentStampSeq,__ATOMIC_ACQUIRE);
+        const uint32_t n=seq<17u?seq:17u;
+        uint64_t sum=0,mn=~0ull,mx=0;
+        for(uint32_t i=1;i<n;++i) {
+            const uint64_t prev=__atomic_load_n(&presentStamp[(seq-n+i-1u)&31u],__ATOMIC_ACQUIRE);
+            const uint64_t now=__atomic_load_n(&presentStamp[(seq-n+i)&31u],__ATOMIC_ACQUIRE);
+            const uint64_t d=now-prev;
+            sum+=d;if(d<mn)mn=d;if(d>mx)mx=d;
+        }
+        if(n>=2u) {
+            uint64_t avg=0,mnNs=0,mxNs=0;
+            absolutetime_to_nanoseconds(sum/(n-1u),&avg);absolutetime_to_nanoseconds(mn,&mnNs);absolutetime_to_nanoseconds(mx,&mxNs);
+            at+=(unsigned)snprintf(out+at,cap-at," present %u avg_us=%llu min_us=%llu max_us=%llu",n-1u,(unsigned long long)(avg/1000),(unsigned long long)(mnNs/1000),(unsigned long long)(mxNs/1000));
+        } else if(at<cap) {
+            at+=(unsigned)snprintf(out+at,cap-at," present 0");
+        }
     }
     return at;
 }
@@ -278,6 +342,9 @@ void native_legacy_swap_validation_observed(bool accepted,unsigned reason,const 
     native_legacy_swap_request=(uintptr_t)request;native_legacy_swap_surface=(uintptr_t)surface;
     native_legacy_swap_validation_checkpoint(accepted,reason,request,surface);
     const enum lid_display_state display=lid_display_from_swap(accepted,reason);
+    if(display==LidDisplayOn)notePresentSurface();
+    if(display==LidDisplayOff)noteWakeSurface(false);
+    else if(display==LidDisplayOn)noteWakeSurface(true);
     if(display!=LidDisplaySame && sheng_backlight_display)sheng_backlight_display(display==LidDisplayOn);
 }
 // Time of the pixel copy into the scanout buffer (counter ticks): swaps completed, last/maximum/sum, for the banner.
@@ -293,7 +360,10 @@ void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes) {
 }
 __attribute__((noinline)) void native_legacy_transfer_observed(IOReturn status,const void *request,uint64_t bytes) {
     native_legacy_transfer_calls=native_legacy_transfer_calls+1;
-    if(status==kIOReturnSuccess)native_legacy_swap_stage(2);
+    if(status==kIOReturnSuccess) {
+        native_legacy_swap_stage(2);
+        __atomic_fetch_add(&wakeConfirmCopyCount,1u,__ATOMIC_RELAXED);
+    }
     native_legacy_transfer_status=status;native_legacy_transfer_request=(uintptr_t)request;native_legacy_transfer_bytes=bytes;
     if(status!=kIOReturnSuccess && boot_progress_stage) {
         char message[120];snprintf(message,sizeof(message),"DISPLAY COPY FAILED status=%08x prepare=%u tries=%u",

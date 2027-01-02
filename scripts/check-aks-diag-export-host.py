@@ -60,10 +60,12 @@ int main(void) {
     const char *empty_expected =
         "enabled=0 stage=0 lock_state=0 per_user_not_found=0 keybag_init=0 keybag_corrupt=0 "
         "keybag_has_passcode=0 keybag_locked=0 keybag_failed=0 keybag_blocked=0 keybag_can_bio=0 "
-        "soft_locked=0 bio_unlock=0 bio_remaining=0 opens=0 refused_opens=0 "
+        "soft_locked=0 bio_unlock=0 bio_remaining=0 keybag_users=0 keybag_v1=0 keybag_gen=0 "
+        "keybag_entries=0/0 id_src=0 id_mode=0 id_err=0 opens=0 refused_opens=0 "
         "calls=0 user_calls=0 overflow_calls=0 last_overflow_sel=0x0\n"
         "selectors: none\n"
-        "recent: none\n";
+        "recent: none\n"
+        "attempts: none\n";
     assert(n == strlen(empty_expected));
     assert(strcmp(out, empty_expected) == 0);
 
@@ -84,6 +86,18 @@ int main(void) {
     sample.keybag_soft_locked = 1;
     sample.bio_unlock_valid = 0;
     sample.bio_unlock_remaining = 0;
+    sample.keybag_has_users = 1;
+    sample.keybag_keeps_v1 = 0;
+    sample.keybag_generation = 7;
+    sample.keybag_entries = 1;
+    sample.keybag_pending_entries = 0;
+    sample.identity_source = 1;
+    sample.identity_mode = 1;
+    sample.identity_error = 0;
+    sample.attempts[0][0] = 9; sample.attempts[0][1] = 2; sample.attempts[0][2] = 0xffffffffu; sample.attempts[0][3] = 8;
+    sample.attempts[0][4] = 0x804; sample.attempts[0][5] = 9; sample.attempts[0][6] = 10; sample.attempts[0][7] = 3600;
+    sample.attempts[0][8] = 3200; sample.attempts[0][9] = 0xe007c008u; sample.attempts[0][10] = 1; sample.attempts[0][11] = 3;
+    sample.attempts[0][12] = 65536; sample.attempts[0][13] = 0; sample.attempts[0][14] = 0; sample.attempts[0][15] = 5;
     sample.opens = 5;
     sample.refused_opens = 0;
     sample.calls = 15;
@@ -105,10 +119,12 @@ int main(void) {
     const char *sample_expected =
         "enabled=1 stage=3 lock_state=3 per_user_not_found=1 keybag_init=1 keybag_corrupt=0 "
         "keybag_has_passcode=1 keybag_locked=1 keybag_failed=2 keybag_blocked=30 keybag_can_bio=0 "
-        "soft_locked=1 bio_unlock=0 bio_remaining=0 opens=5 refused_opens=0 "
+        "soft_locked=1 bio_unlock=0 bio_remaining=0 keybag_users=1 keybag_v1=0 keybag_gen=7 "
+        "keybag_entries=1/0 id_src=1 id_mode=1 id_err=0 opens=5 refused_opens=0 "
         "calls=15 user_calls=3 overflow_calls=1 last_overflow_sel=0x3e8\n"
         "selectors: 0:5:0x0 10:6:0x0 17:3:0xe00002f0/u2:0xe00002f0 42:1:0xe00002c7/u1:0xe00002c7\n"
-        "recent: 1:pid=312:sel=0:in=none:rc=0x0 2:pid=418:sel=17:in=-3:rc=0x0 3:pid=418:sel=17:in=-501:rc=0xe00002f0\n";
+        "recent: 1:pid=312:sel=0:in=none:rc=0x0 2:pid=418:sel=17:in=-3:rc=0x0 3:pid=418:sel=17:in=-501:rc=0xe00002f0\n"
+        "attempts: sel=9:kind=2:uid=0xffffffff:len=8:fl=0x804:fail=9>10:blk=3600>3200:rc=0xe007c008:kdf=1/3/65536/0:x=0:gen=5\n";
     assert(n == strlen(sample_expected));
     assert(strcmp(out, sample_expected) == 0);
 

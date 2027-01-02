@@ -54,10 +54,15 @@ static int platform_off_available, platform_reset_available;
 static unsigned wdt_pinging;   // 1 while wdt_thread pings
 void boot_reset_watchdog_stop(void);
 static void boot_reset_clear_bootloader(void);
+extern void boot_log_flush_now(void) __attribute__((weak_import));
+static void boot_reset_log_flush(void) {
+  if (boot_log_flush_now) boot_log_flush_now();
+}
 static int platform_power_invoke(uint32_t fid) {
   const int64_t status = (int64_t)psci(fid, 0);
   // A completed PSCI transition never returns to this kernel.
   IOLog("[power] PSCI %x returned %lld\n", fid, (long long)status);
+  boot_reset_log_flush();
   return -1;
 }
 static int platform_halt_restart(unsigned type) {
@@ -91,6 +96,7 @@ static int platform_halt_restart(unsigned type) {
             (long long)status, (unsigned long long)state, wdt_pinging);
     }
   }
+  boot_reset_log_flush();
   return boot_power_dispatch(type, platform_off_available, platform_reset_available,
                              platform_power_invoke);
 }
